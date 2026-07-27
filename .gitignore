@@ -1,0 +1,15 @@
+# Godot generated state
+.godot/
+
+# .NET build output
+.mono/
+bin/
+obj/
+
+# Local exports and logs
+builds/*
+!builds/.gdignore
+logs/
+
+# macOS
+.DS_Store

@@ -1,0 +1,89 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/enemies/ChaserEnemy.cs" id="1_enemy"]
+[ext_resource type="Script" path="res://scripts/combat/HealthComponent.cs" id="2_health"]
+[ext_resource type="Script" path="res://scripts/combat/Hurtbox3D.cs" id="3_hurtbox"]
+[ext_resource type="Script" path="res://scripts/combat/Hitbox3D.cs" id="4_hitbox"]
+
+[sub_resource type="StandardMaterial3D" id="Material_body"]
+albedo_color = Color(0.88, 0.18, 0.24, 1)
+roughness = 0.7
+
+[sub_resource type="CapsuleMesh" id="Mesh_body"]
+material = SubResource("Material_body")
+radius = 0.52
+height = 1.5
+
+[sub_resource type="CapsuleShape3D" id="Shape_body"]
+radius = 0.5
+height = 1.5
+
+[sub_resource type="CapsuleShape3D" id="Shape_hurtbox"]
+radius = 0.58
+height = 1.6
+
+[sub_resource type="SphereShape3D" id="Shape_attack"]
+radius = 1.7
+
+[sub_resource type="StandardMaterial3D" id="Material_telegraph"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.08, 0.1, 0.34)
+emission_enabled = true
+emission = Color(1, 0.01, 0.02, 1)
+emission_energy_multiplier = 2.0
+
+[sub_resource type="CylinderMesh" id="Mesh_telegraph"]
+material = SubResource("Material_telegraph")
+top_radius = 1.9
+bottom_radius = 1.9
+height = 0.035
+radial_segments = 64
+
+[node name="ChaserEnemy" type="CharacterBody3D"]
+collision_layer = 4
+collision_mask = 3
+script = ExtResource("1_enemy")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("Shape_body")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="VisualRoot"]
+mesh = SubResource("Mesh_body")
+
+[node name="Telegraph" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, -0.72, 0)
+mesh = SubResource("Mesh_telegraph")
+
+[node name="Health" type="Node" parent="."]
+script = ExtResource("2_health")
+MaxHealth = 40.0
+
+[node name="Hurtbox" type="Area3D" parent="."]
+collision_layer = 64
+collision_mask = 8
+monitoring = false
+script = ExtResource("3_hurtbox")
+Faction = 2
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Hurtbox"]
+shape = SubResource("Shape_hurtbox")
+
+[node name="AttackHitbox" type="Area3D" parent="."]
+collision_layer = 16
+collision_mask = 32
+monitorable = false
+script = ExtResource("4_hitbox")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="AttackHitbox"]
+shape = SubResource("Shape_attack")
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_height_offset = 0.75
+radius = 0.5
+path_desired_distance = 0.35
+target_desired_distance = 1.2
+avoidance_enabled = false

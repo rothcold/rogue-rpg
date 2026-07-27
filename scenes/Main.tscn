@@ -1,0 +1,1022 @@
+[gd_scene load_steps=51 format=3]
+
+[ext_resource type="Script" path="res://scripts/t0/ArenaTopologySpike.cs" id="1_spike"]
+[ext_resource type="Script" path="res://src/Autoload/InputDeviceManager.cs" id="2_input"]
+[ext_resource type="Script" path="res://src/Cameras/CameraRig3D.cs" id="3_camera"]
+[ext_resource type="Script" path="res://src/Actors/Player/PlayerController.cs" id="4_player"]
+[ext_resource type="Script" path="res://scripts/run/RunController.cs" id="5_run"]
+[ext_resource type="Script" path="res://scripts/combat/HealthComponent.cs" id="6_health"]
+[ext_resource type="Script" path="res://scripts/combat/Hurtbox3D.cs" id="7_hurtbox"]
+[ext_resource type="Script" path="res://scripts/combat/Hitbox3D.cs" id="8_hitbox"]
+[ext_resource type="Script" path="res://scripts/enemies/TrainingDummy.cs" id="9_dummy"]
+[ext_resource type="Script" path="res://tests/Integration/T3ExportSmoke.cs" id="10_t3_smoke"]
+[ext_resource type="Script" path="res://scripts/encounters/EncounterController.cs" id="11_encounter"]
+[ext_resource type="Script" path="res://tests/Integration/T4EncounterSmoke.cs" id="12_t4_smoke"]
+[ext_resource type="Script" path="res://scripts/ui/MutationSelectUI.cs" id="13_mutation_ui"]
+[ext_resource type="Script" path="res://tests/Integration/T5ArenaExportSmoke.cs" id="14_t5_smoke"]
+[ext_resource type="Script" path="res://tests/Integration/T6MutationExportSmoke.cs" id="15_t6_smoke"]
+[ext_resource type="Script" path="res://scripts/presentation/PresentationDirector.cs" id="16_presentation"]
+[ext_resource type="Script" path="res://tests/Integration/T7PresentationExportSmoke.cs" id="17_t7_smoke"]
+[ext_resource type="Script" path="res://tests/Integration/T8RehearsalExportSmoke.cs" id="18_t8_rehearsal"]
+[ext_resource type="Script" path="res://tests/Integration/T8PerformanceSmoke.cs" id="19_t8_performance"]
+
+[sub_resource type="StandardMaterial3D" id="Material_floor"]
+albedo_color = Color(0.12, 0.16, 0.2, 1)
+roughness = 0.9
+
+[sub_resource type="BoxMesh" id="Mesh_floor"]
+material = SubResource("Material_floor")
+size = Vector3(18, 0.25, 12)
+
+[sub_resource type="BoxShape3D" id="Shape_floor"]
+size = Vector3(18, 0.25, 12)
+
+[sub_resource type="StandardMaterial3D" id="Material_boss_floor"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.42, 0.015, 0.035, 0.38)
+emission_enabled = true
+emission = Color(0.65, 0.01, 0.035, 1)
+emission_energy_multiplier = 1.8
+
+[sub_resource type="BoxMesh" id="Mesh_boss_floor"]
+material = SubResource("Material_boss_floor")
+size = Vector3(17.7, 0.025, 11.7)
+
+[sub_resource type="StandardMaterial3D" id="Material_boundary"]
+shading_mode = 0
+albedo_color = Color(0.08, 0.82, 0.92, 1)
+emission_enabled = true
+emission = Color(0.02, 0.42, 0.58, 1)
+emission_energy_multiplier = 2.5
+
+[sub_resource type="BoxMesh" id="Mesh_boundary_long"]
+material = SubResource("Material_boundary")
+size = Vector3(17.8, 0.055, 0.12)
+
+[sub_resource type="BoxMesh" id="Mesh_boundary_short"]
+material = SubResource("Material_boundary")
+size = Vector3(0.12, 0.055, 11.8)
+
+[sub_resource type="StandardMaterial3D" id="Material_pad"]
+albedo_color = Color(0.12, 0.75, 0.68, 1)
+emission_enabled = true
+emission = Color(0.04, 0.22, 0.2, 1)
+
+[sub_resource type="CylinderMesh" id="Mesh_pad"]
+material = SubResource("Material_pad")
+top_radius = 1.4
+bottom_radius = 1.4
+height = 0.12
+
+[sub_resource type="Environment" id="Environment_main"]
+background_mode = 1
+background_color = Color(0.025, 0.03, 0.045, 1)
+ambient_light_source = 3
+ambient_light_color = Color(0.35, 0.42, 0.55, 1)
+ambient_light_energy = 1.2
+
+[sub_resource type="LabelSettings" id="LabelSettings_title"]
+font_size = 32
+font_color = Color(0.88, 0.94, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="Material_player"]
+albedo_color = Color(0.2, 0.55, 1, 1)
+roughness = 0.65
+
+[sub_resource type="CapsuleMesh" id="Mesh_player"]
+material = SubResource("Material_player")
+radius = 0.46
+height = 1.6
+
+[sub_resource type="CapsuleShape3D" id="Shape_player"]
+radius = 0.46
+height = 1.6
+
+[sub_resource type="StandardMaterial3D" id="Material_aim"]
+albedo_color = Color(1, 0.72, 0.18, 1)
+emission_enabled = true
+emission = Color(0.45, 0.18, 0.02, 1)
+
+[sub_resource type="BoxMesh" id="Mesh_aim"]
+material = SubResource("Material_aim")
+size = Vector3(0.18, 0.18, 0.72)
+
+[sub_resource type="CapsuleShape3D" id="Shape_player_hurtbox"]
+radius = 0.52
+height = 1.65
+
+[sub_resource type="SphereShape3D" id="Shape_player_attack"]
+radius = 4.0
+
+[sub_resource type="BoxMesh" id="Mesh_attack_visual"]
+material = SubResource("Material_aim")
+size = Vector3(2.2, 0.08, 1.6)
+
+[sub_resource type="StandardMaterial3D" id="Material_pierce_visual"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.18, 0.78, 1, 0.72)
+emission_enabled = true
+emission = Color(0.02, 0.4, 0.9, 1)
+emission_energy_multiplier = 3.0
+
+[sub_resource type="BoxMesh" id="Mesh_pierce_visual"]
+material = SubResource("Material_pierce_visual")
+size = Vector3(0.8, 0.07, 3.5)
+
+[sub_resource type="StandardMaterial3D" id="Material_aftershock_visual"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.12, 1, 0.62, 0.48)
+emission_enabled = true
+emission = Color(0.01, 0.72, 0.32, 1)
+emission_energy_multiplier = 3.5
+
+[sub_resource type="CylinderMesh" id="Mesh_aftershock_visual"]
+material = SubResource("Material_aftershock_visual")
+top_radius = 1.8
+bottom_radius = 1.8
+height = 0.055
+radial_segments = 64
+
+[sub_resource type="StandardMaterial3D" id="Material_dummy"]
+albedo_color = Color(0.9, 0.2, 0.24, 1)
+roughness = 0.7
+
+[sub_resource type="CylinderMesh" id="Mesh_dummy"]
+material = SubResource("Material_dummy")
+top_radius = 0.62
+bottom_radius = 0.75
+height = 1.5
+
+[sub_resource type="CapsuleShape3D" id="Shape_dummy"]
+radius = 0.58
+height = 1.5
+
+[sub_resource type="CapsuleShape3D" id="Shape_dummy_hurtbox"]
+radius = 0.65
+height = 1.6
+
+[sub_resource type="SphereShape3D" id="Shape_dummy_attack"]
+radius = 1.45
+
+[sub_resource type="StandardMaterial3D" id="Material_pillar"]
+albedo_color = Color(0.22, 0.1, 0.12, 1)
+emission_enabled = true
+emission = Color(0.3, 0.05, 0.08, 1)
+roughness = 0.85
+
+[sub_resource type="BoxMesh" id="Mesh_pillar"]
+material = SubResource("Material_pillar")
+size = Vector3(6.4, 2.5, 2.4)
+
+[sub_resource type="BoxShape3D" id="Shape_pillar"]
+size = Vector3(6.4, 2.5, 2.4)
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_spike")
+
+[node name="InputDeviceManager" type="Node" parent="."]
+script = ExtResource("2_input")
+
+[node name="RunController" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("5_run")
+
+[node name="PresentationDirector" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("16_presentation")
+
+[node name="Audio0" type="AudioStreamPlayer" parent="PresentationDirector"]
+
+[node name="Audio1" type="AudioStreamPlayer" parent="PresentationDirector"]
+
+[node name="Audio2" type="AudioStreamPlayer" parent="PresentationDirector"]
+
+[node name="T3ExportSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("10_t3_smoke")
+
+[node name="EncounterController" type="Node" parent="."]
+script = ExtResource("11_encounter")
+
+[node name="T4EncounterSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("12_t4_smoke")
+
+[node name="T5ArenaExportSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("14_t5_smoke")
+
+[node name="T6MutationExportSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("15_t6_smoke")
+
+[node name="T7PresentationExportSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("17_t7_smoke")
+
+[node name="T8RehearsalExportSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("18_t8_rehearsal")
+
+[node name="T8PerformanceSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("19_t8_performance")
+
+[node name="EnemyContainer" type="Node3D" parent="."]
+
+[node name="EnemySpawns" type="Node3D" parent="."]
+
+[node name="SpawnA" type="Marker3D" parent="EnemySpawns"]
+position = Vector3(5, 0.75, 3)
+
+[node name="SpawnB" type="Marker3D" parent="EnemySpawns"]
+position = Vector3(3, 0.75, -3)
+
+[node name="SpawnC" type="Marker3D" parent="EnemySpawns"]
+position = Vector3(5, 0.75, 0)
+
+[node name="RecoveryPoint" type="Marker3D" parent="."]
+position = Vector3(0, 0.75, 0)
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_main")
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-55, -30, 0)
+light_energy = 1.4
+shadow_enabled = true
+
+[node name="CameraRig" type="Node3D" parent="."]
+rotation_degrees = Vector3(0, 45, 0)
+script = ExtResource("3_camera")
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig"]
+position = Vector3(0, 14, 18)
+rotation_degrees = Vector3(-38, 0, 0)
+projection = 1
+size = 18.0
+current = true
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.125, 0)
+mesh = SubResource("Mesh_floor")
+
+[node name="BossFloorGlow" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, 0.008, 0)
+mesh = SubResource("Mesh_boss_floor")
+
+[node name="ArenaBoundary" type="Node3D" parent="."]
+
+[node name="North" type="MeshInstance3D" parent="ArenaBoundary"]
+position = Vector3(0, 0.04, -5.88)
+mesh = SubResource("Mesh_boundary_long")
+
+[node name="South" type="MeshInstance3D" parent="ArenaBoundary"]
+position = Vector3(0, 0.04, 5.88)
+mesh = SubResource("Mesh_boundary_long")
+
+[node name="West" type="MeshInstance3D" parent="ArenaBoundary"]
+position = Vector3(-8.88, 0.04, 0)
+mesh = SubResource("Mesh_boundary_short")
+
+[node name="East" type="MeshInstance3D" parent="ArenaBoundary"]
+position = Vector3(8.88, 0.04, 0)
+mesh = SubResource("Mesh_boundary_short")
+
+[node name="FloorBody" type="StaticBody3D" parent="."]
+position = Vector3(0, -0.125, 0)
+collision_layer = 1
+collision_mask = 2
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="FloorBody"]
+shape = SubResource("Shape_floor")
+
+[node name="SafePad" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.06, 0)
+mesh = SubResource("Mesh_pad")
+
+[node name="SafePadLight" type="OmniLight3D" parent="SafePad"]
+position = Vector3(0, 1.25, 0)
+light_color = Color(0.12, 1, 0.82, 1)
+light_energy = 2.2
+omni_range = 4.5
+shadow_enabled = false
+
+[node name="PhaseGeometry" type="Node3D" parent="."]
+
+[node name="BossPillars" type="Node3D" parent="PhaseGeometry"]
+visible = false
+
+[node name="PillarWest" type="StaticBody3D" parent="PhaseGeometry/BossPillars"]
+position = Vector3(-4.8, 1.25, 0)
+collision_layer = 1
+collision_mask = 2
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="PhaseGeometry/BossPillars/PillarWest"]
+mesh = SubResource("Mesh_pillar")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PhaseGeometry/BossPillars/PillarWest"]
+disabled = true
+shape = SubResource("Shape_pillar")
+
+[node name="PillarEast" type="StaticBody3D" parent="PhaseGeometry/BossPillars"]
+position = Vector3(4.8, 1.25, 0)
+collision_layer = 1
+collision_mask = 2
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="PhaseGeometry/BossPillars/PillarEast"]
+mesh = SubResource("Mesh_pillar")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PhaseGeometry/BossPillars/PillarEast"]
+disabled = true
+shape = SubResource("Shape_pillar")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+position = Vector3(-6, 0.8, -3)
+collision_layer = 2
+collision_mask = 5
+script = ExtResource("4_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+shape = SubResource("Shape_player")
+
+[node name="VisualRoot" type="Node3D" parent="Player"]
+
+[node name="Body" type="MeshInstance3D" parent="Player/VisualRoot"]
+mesh = SubResource("Mesh_player")
+
+[node name="AimNose" type="MeshInstance3D" parent="Player/VisualRoot"]
+position = Vector3(0, 0.05, -0.72)
+mesh = SubResource("Mesh_aim")
+
+[node name="AttackVisual" type="Node3D" parent="Player"]
+visible = false
+position = Vector3(0, 0.08, -1.2)
+
+[node name="Slash" type="MeshInstance3D" parent="Player/AttackVisual"]
+mesh = SubResource("Mesh_attack_visual")
+
+[node name="Pierce" type="MeshInstance3D" parent="Player/AttackVisual"]
+visible = false
+mesh = SubResource("Mesh_pierce_visual")
+
+[node name="Aftershock" type="MeshInstance3D" parent="Player/AttackVisual"]
+visible = false
+mesh = SubResource("Mesh_aftershock_visual")
+
+[node name="Health" type="Node" parent="Player"]
+script = ExtResource("6_health")
+
+[node name="Hurtbox" type="Area3D" parent="Player"]
+collision_layer = 32
+collision_mask = 16
+monitoring = false
+script = ExtResource("7_hurtbox")
+Faction = 1
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player/Hurtbox"]
+shape = SubResource("Shape_player_hurtbox")
+
+[node name="AttackHitbox" type="Area3D" parent="Player"]
+collision_layer = 8
+collision_mask = 64
+monitorable = false
+script = ExtResource("8_hitbox")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player/AttackHitbox"]
+shape = SubResource("Shape_player_attack")
+
+[node name="TrainingDummy" type="CharacterBody3D" parent="."]
+position = Vector3(-3.6, 0.75, -3)
+collision_layer = 4
+collision_mask = 3
+script = ExtResource("9_dummy")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TrainingDummy"]
+shape = SubResource("Shape_dummy")
+
+[node name="VisualRoot" type="Node3D" parent="TrainingDummy"]
+
+[node name="Body" type="MeshInstance3D" parent="TrainingDummy/VisualRoot"]
+mesh = SubResource("Mesh_dummy")
+
+[node name="Health" type="Node" parent="TrainingDummy"]
+script = ExtResource("6_health")
+MaxHealth = 60.0
+
+[node name="Hurtbox" type="Area3D" parent="TrainingDummy"]
+collision_layer = 64
+collision_mask = 8
+monitoring = false
+script = ExtResource("7_hurtbox")
+Faction = 2
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TrainingDummy/Hurtbox"]
+shape = SubResource("Shape_dummy_hurtbox")
+
+[node name="AttackHitbox" type="Area3D" parent="TrainingDummy"]
+collision_layer = 16
+collision_mask = 32
+monitorable = false
+script = ExtResource("8_hitbox")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TrainingDummy/AttackHitbox"]
+shape = SubResource("Shape_dummy_attack")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Panel" type="ColorRect" parent="HUD"]
+visible = false
+offset_left = 28.0
+offset_top = 938.0
+offset_right = 560.0
+offset_bottom = 1010.0
+color = Color(0.02, 0.025, 0.04, 0.86)
+
+[node name="Status" type="Label" parent="HUD/Panel"]
+offset_left = 22.0
+offset_top = 10.0
+offset_right = 510.0
+offset_bottom = 62.0
+text = "T0 · arena topology smoke starting…"
+label_settings = SubResource("LabelSettings_title")
+
+[node name="CombatHUD" type="ColorRect" parent="HUD"]
+offset_left = 28.0
+offset_top = 28.0
+offset_right = 410.0
+offset_bottom = 120.0
+color = Color(0.02, 0.025, 0.04, 0.86)
+
+[node name="HealthText" type="Label" parent="HUD/CombatHUD"]
+offset_left = 18.0
+offset_top = 12.0
+offset_right = 350.0
+offset_bottom = 38.0
+text = "HP 100 / 100"
+
+[node name="HealthBar" type="ProgressBar" parent="HUD/CombatHUD"]
+offset_left = 18.0
+offset_top = 49.0
+offset_right = 364.0
+offset_bottom = 75.0
+value = 100.0
+show_percentage = false
+
+[node name="DebugPanel" type="ColorRect" parent="HUD"]
+visible = false
+offset_left = 28.0
+offset_top = 134.0
+offset_right = 380.0
+offset_bottom = 236.0
+color = Color(0.02, 0.025, 0.04, 0.8)
+
+[node name="Device" type="Label" parent="HUD/DebugPanel"]
+offset_left = 18.0
+offset_top = 13.0
+offset_right = 330.0
+offset_bottom = 41.0
+text = "Input · Keyboard + Mouse"
+
+[node name="Aim" type="Label" parent="HUD/DebugPanel"]
+offset_left = 18.0
+offset_top = 49.0
+offset_right = 330.0
+offset_bottom = 77.0
+text = "Aim · 0.00, -1.00"
+
+[node name="Controls" type="Label" parent="HUD"]
+offset_left = 28.0
+offset_top = 1028.0
+offset_right = 930.0
+offset_bottom = 1062.0
+text = "MOVE  WASD     AIM  MOUSE     ATTACK  LMB     ROLL  SPACE     PAUSE  ESC"
+
+[node name="RunHUD" type="ColorRect" parent="HUD"]
+offset_left = 710.0
+offset_top = 24.0
+offset_right = 1210.0
+offset_bottom = 136.0
+color = Color(0.02, 0.025, 0.04, 0.82)
+
+[node name="Phase" type="Label" parent="HUD/RunHUD"]
+offset_left = 16.0
+offset_top = 10.0
+offset_right = 484.0
+offset_bottom = 38.0
+text = "BOOT"
+horizontal_alignment = 1
+
+[node name="Clock" type="Label" parent="HUD/RunHUD"]
+offset_left = 16.0
+offset_top = 72.0
+offset_right = 484.0
+offset_bottom = 100.0
+text = "00:00"
+horizontal_alignment = 1
+
+[node name="Objective" type="Label" parent="HUD/RunHUD"]
+offset_left = 16.0
+offset_top = 40.0
+offset_right = 484.0
+offset_bottom = 68.0
+text = "PRESS START TO ENTER"
+horizontal_alignment = 1
+
+[node name="ContextHUD" type="ColorRect" parent="HUD"]
+offset_left = 1510.0
+offset_top = 28.0
+offset_right = 1892.0
+offset_bottom = 120.0
+color = Color(0.02, 0.025, 0.04, 0.86)
+
+[node name="Mutation" type="Label" parent="HUD/ContextHUD"]
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 366.0
+offset_bottom = 40.0
+text = "MUTATION · NONE"
+horizontal_alignment = 2
+
+[node name="Device" type="Label" parent="HUD/ContextHUD"]
+offset_left = 16.0
+offset_top = 50.0
+offset_right = 366.0
+offset_bottom = 78.0
+text = "Input · Keyboard + Mouse"
+horizontal_alignment = 2
+
+[node name="BossHUD" type="ColorRect" parent="HUD"]
+visible = false
+offset_left = 610.0
+offset_top = 152.0
+offset_right = 1310.0
+offset_bottom = 226.0
+color = Color(0.08, 0.008, 0.018, 0.9)
+
+[node name="Name" type="Label" parent="HUD/BossHUD"]
+offset_left = 18.0
+offset_top = 8.0
+offset_right = 682.0
+offset_bottom = 32.0
+text = "THE WARDEN"
+horizontal_alignment = 1
+
+[node name="HealthBar" type="ProgressBar" parent="HUD/BossHUD"]
+offset_left = 18.0
+offset_top = 40.0
+offset_right = 682.0
+offset_bottom = 64.0
+value = 100.0
+show_percentage = false
+
+[node name="TitleOverlay" type="ColorRect" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.012, 0.016, 0.03, 0.92)
+
+[node name="Title" type="Label" parent="HUD/TitleOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -150.0
+offset_right = 300.0
+offset_bottom = -90.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "SHIFTING ARENA"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="HUD/TitleOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -72.0
+offset_right = 300.0
+offset_bottom = -36.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "READ · ROLL · ADAPT"
+horizontal_alignment = 1
+
+[node name="Start" type="Button" parent="HUD/TitleOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -130.0
+offset_top = 24.0
+offset_right = 130.0
+offset_bottom = 80.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "START RUN"
+
+[node name="PauseOverlay" type="ColorRect" parent="HUD"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.01, 0.012, 0.02, 0.76)
+
+[node name="Paused" type="Label" parent="HUD/PauseOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -220.0
+offset_top = -36.0
+offset_right = 220.0
+offset_bottom = 36.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "PAUSED"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="ResultsOverlay" type="ColorRect" parent="HUD"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.012, 0.016, 0.03, 0.92)
+
+[node name="Result" type="Label" parent="HUD/ResultsOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -100.0
+offset_right = 300.0
+offset_bottom = -42.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "RUN COMPLETE"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="Restart" type="Button" parent="HUD/ResultsOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -130.0
+offset_top = 8.0
+offset_right = 130.0
+offset_bottom = 64.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "RESTART"
+
+[node name="FailureOverlay" type="ColorRect" parent="HUD"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.12, 0.018, 0.025, 0.96)
+
+[node name="Title" type="Label" parent="HUD/FailureOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -130.0
+offset_right = 300.0
+offset_bottom = -78.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "RUN STOPPED SAFELY"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="Message" type="Label" parent="HUD/FailureOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -360.0
+offset_top = -52.0
+offset_right = 360.0
+offset_bottom = 0.0
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Restart" type="Button" parent="HUD/FailureOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -130.0
+offset_top = 36.0
+offset_right = 130.0
+offset_bottom = 92.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "RESTART"
+
+[node name="MutationOverlay" type="ColorRect" parent="HUD"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.012, 0.016, 0.03, 0.94)
+script = ExtResource("13_mutation_ui")
+
+[node name="Title" type="Label" parent="HUD/MutationOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.0
+anchor_right = 0.5
+offset_left = -300.0
+offset_top = 90.0
+offset_right = 300.0
+offset_bottom = 130.0
+grow_horizontal = 2
+text = "CHOOSE YOUR MUTATION"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="HUD/MutationOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -420.0
+offset_top = -96.0
+offset_right = 420.0
+offset_bottom = -64.0
+grow_horizontal = 2
+grow_vertical = 0
+text = "A/D or ←/→ CHOOSE · ENTER CONFIRM · ESC ABANDON RUN"
+horizontal_alignment = 1
+
+[node name="Card0" type="Button" parent="HUD/MutationOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -580.0
+offset_top = -160.0
+offset_right = -360.0
+offset_bottom = 160.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+
+[node name="Accent" type="ColorRect" parent="HUD/MutationOverlay/Card0"]
+mouse_filter = 2
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 210.0
+offset_bottom = 18.0
+color = Color(0.12, 0.72, 1, 1)
+
+[node name="Name" type="Label" parent="HUD/MutationOverlay/Card0"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 16.0
+offset_right = 208.0
+offset_bottom = 46.0
+text = "MUTATION"
+autowrap_mode = 2
+
+[node name="Role" type="Label" parent="HUD/MutationOverlay/Card0"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 52.0
+offset_right = 208.0
+offset_bottom = 78.0
+text = "DOUBLE STRIKE"
+modulate = Color(0.35, 0.8, 1, 1)
+
+[node name="Description" type="Label" parent="HUD/MutationOverlay/Card0"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 92.0
+offset_right = 208.0
+offset_bottom = 300.0
+autowrap_mode = 2
+
+[node name="Card1" type="Button" parent="HUD/MutationOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -110.0
+offset_top = -160.0
+offset_right = 110.0
+offset_bottom = 160.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+
+[node name="Accent" type="ColorRect" parent="HUD/MutationOverlay/Card1"]
+mouse_filter = 2
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 210.0
+offset_bottom = 18.0
+color = Color(0.12, 1, 0.58, 1)
+
+[node name="Name" type="Label" parent="HUD/MutationOverlay/Card1"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 16.0
+offset_right = 208.0
+offset_bottom = 46.0
+text = "MUTATION"
+autowrap_mode = 2
+
+[node name="Role" type="Label" parent="HUD/MutationOverlay/Card1"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 52.0
+offset_right = 208.0
+offset_bottom = 78.0
+text = "ROLL IMPACT"
+modulate = Color(0.28, 1, 0.62, 1)
+
+[node name="Description" type="Label" parent="HUD/MutationOverlay/Card1"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 92.0
+offset_right = 208.0
+offset_bottom = 300.0
+autowrap_mode = 2
+
+[node name="Card2" type="Button" parent="HUD/MutationOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = 360.0
+offset_top = -160.0
+offset_right = 580.0
+offset_bottom = 160.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+
+[node name="Accent" type="ColorRect" parent="HUD/MutationOverlay/Card2"]
+mouse_filter = 2
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 210.0
+offset_bottom = 18.0
+color = Color(1, 0.55, 0.12, 1)
+
+[node name="Name" type="Label" parent="HUD/MutationOverlay/Card2"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 16.0
+offset_right = 208.0
+offset_bottom = 46.0
+text = "MUTATION"
+autowrap_mode = 2
+
+[node name="Role" type="Label" parent="HUD/MutationOverlay/Card2"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 52.0
+offset_right = 208.0
+offset_bottom = 78.0
+text = "LONG REACH"
+modulate = Color(1, 0.65, 0.24, 1)
+
+[node name="Description" type="Label" parent="HUD/MutationOverlay/Card2"]
+mouse_filter = 2
+offset_left = 12.0
+offset_top = 92.0
+offset_right = 208.0
+offset_bottom = 300.0
+autowrap_mode = 2
+
+[node name="AbandonConfirm" type="ColorRect" parent="HUD/MutationOverlay"]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
+color = Color(0.08, 0.012, 0.018, 0.92)
+
+[node name="Message" type="Label" parent="HUD/MutationOverlay/AbandonConfirm"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = -46.0
+offset_right = 260.0
+offset_bottom = 10.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "ABANDON THIS RUN?"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="Hint" type="Label" parent="HUD/MutationOverlay/AbandonConfirm"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -260.0
+offset_top = 18.0
+offset_right = 260.0
+offset_bottom = 46.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "ENTER CONFIRM · ESC CANCEL"
+horizontal_alignment = 1
+
+[node name="TransitionOverlay" type="ColorRect" parent="HUD"]
+visible = false
+mouse_filter = 2
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.08, 0.005, 0.015, 0.58)
+
+[node name="Title" type="Label" parent="HUD/TransitionOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -420.0
+offset_top = -62.0
+offset_right = 420.0
+offset_bottom = -12.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "ARENA SHIFTING"
+label_settings = SubResource("LabelSettings_title")
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="HUD/TransitionOverlay"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -420.0
+offset_top = 8.0
+offset_right = 420.0
+offset_bottom = 42.0
+grow_horizontal = 2
+grow_vertical = 2
+text = "MOVE TO THE LIT SAFE PAD"
+horizontal_alignment = 1
+
+[node name="ScreenFlash" type="ColorRect" parent="HUD"]
+visible = false
+mouse_filter = 2
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(1, 0.1, 0.15, 0)

@@ -1,0 +1,110 @@
+; Engine configuration file.
+; Edit through Godot where practical.
+
+config_version=5
+
+[application]
+
+config/name="Shifting Arena"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1280
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+
+[debug]
+
+file_logging/enable_file_logging=true
+file_logging/enable_file_logging.pc=true
+file_logging/log_path="user://logs/shifting-arena.log"
+file_logging/max_log_files=5
+
+[dotnet]
+
+project/assembly_name="ShiftingArena"
+
+[layer_names]
+
+3d_physics/layer_1="World"
+3d_physics/layer_2="Player"
+3d_physics/layer_3="Enemy"
+3d_physics/layer_4="PlayerHitbox"
+3d_physics/layer_5="EnemyHitbox"
+3d_physics/layer_6="PlayerHurtbox"
+3d_physics/layer_7="EnemyHurtbox"
+
+[input]
+
+move_left={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":65), Object(InputEventJoypadMotion,"axis":0,"axis_value":-1.0)]
+}
+move_right={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":68), Object(InputEventJoypadMotion,"axis":0,"axis_value":1.0)]
+}
+move_up={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":87), Object(InputEventJoypadMotion,"axis":1,"axis_value":-1.0)]
+}
+move_down={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":83), Object(InputEventJoypadMotion,"axis":1,"axis_value":1.0)]
+}
+aim_left={
+"deadzone": 0.22,
+"events": [Object(InputEventJoypadMotion,"axis":2,"axis_value":-1.0)]
+}
+aim_right={
+"deadzone": 0.22,
+"events": [Object(InputEventJoypadMotion,"axis":2,"axis_value":1.0)]
+}
+aim_up={
+"deadzone": 0.22,
+"events": [Object(InputEventJoypadMotion,"axis":3,"axis_value":-1.0)]
+}
+aim_down={
+"deadzone": 0.22,
+"events": [Object(InputEventJoypadMotion,"axis":3,"axis_value":1.0)]
+}
+primary_attack={
+"deadzone": 0.22,
+"events": [Object(InputEventMouseButton,"button_index":1), Object(InputEventJoypadMotion,"axis":5,"axis_value":1.0)]
+}
+secondary_attack={
+"deadzone": 0.22,
+"events": [Object(InputEventMouseButton,"button_index":2), Object(InputEventJoypadMotion,"axis":4,"axis_value":1.0)]
+}
+roll={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":32), Object(InputEventJoypadButton,"button_index":1)]
+}
+interact={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":69), Object(InputEventJoypadButton,"button_index":0)]
+}
+active_skill={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":81), Object(InputEventJoypadButton,"button_index":10)]
+}
+use_item={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":70), Object(InputEventJoypadButton,"button_index":9)]
+}
+pause={
+"deadzone": 0.22,
+"events": [Object(InputEventKey,"physical_keycode":4194305), Object(InputEventJoypadButton,"button_index":6)]
+}
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.025, 0.03, 0.045, 1)

@@ -1,0 +1,128 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/enemies/MiniBoss.cs" id="1_enemy"]
+[ext_resource type="Script" path="res://scripts/combat/HealthComponent.cs" id="2_health"]
+[ext_resource type="Script" path="res://scripts/combat/Hurtbox3D.cs" id="3_hurtbox"]
+[ext_resource type="Script" path="res://scripts/combat/Hitbox3D.cs" id="4_hitbox"]
+
+[sub_resource type="StandardMaterial3D" id="Material_body"]
+albedo_color = Color(0.32, 0.05, 0.12, 1)
+emission_enabled = true
+emission = Color(0.5, 0.08, 0.14, 1)
+roughness = 0.55
+
+[sub_resource type="CapsuleMesh" id="Mesh_body"]
+material = SubResource("Material_body")
+radius = 0.78
+height = 2.3
+
+[sub_resource type="CapsuleShape3D" id="Shape_body"]
+radius = 0.74
+height = 2.3
+
+[sub_resource type="CapsuleShape3D" id="Shape_hurtbox"]
+radius = 0.84
+height = 2.4
+
+[sub_resource type="SphereShape3D" id="Shape_attack"]
+radius = 2.5
+
+[sub_resource type="StandardMaterial3D" id="Material_melee_telegraph"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.06, 0.08, 0.42)
+emission_enabled = true
+emission = Color(1, 0.01, 0.02, 1)
+emission_energy_multiplier = 3.0
+
+[sub_resource type="CylinderMesh" id="Mesh_melee_telegraph"]
+material = SubResource("Material_melee_telegraph")
+top_radius = 2.35
+bottom_radius = 2.35
+height = 0.045
+radial_segments = 64
+
+[sub_resource type="StandardMaterial3D" id="Material_ranged_telegraph"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0.82, 0.12, 1, 0.38)
+emission_enabled = true
+emission = Color(0.62, 0.02, 1, 1)
+emission_energy_multiplier = 3.0
+
+[sub_resource type="CylinderMesh" id="Mesh_ranged_telegraph"]
+material = SubResource("Material_ranged_telegraph")
+top_radius = 1.05
+bottom_radius = 1.05
+height = 0.045
+radial_segments = 64
+
+[sub_resource type="StandardMaterial3D" id="Material_aim_line"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(1, 0.08, 0.32, 0.76)
+emission_enabled = true
+emission = Color(1, 0.01, 0.12, 1)
+emission_energy_multiplier = 4.0
+
+[sub_resource type="BoxMesh" id="Mesh_aim_line"]
+material = SubResource("Material_aim_line")
+size = Vector3(0.16, 0.045, 1)
+
+[node name="MiniBoss" type="CharacterBody3D"]
+collision_layer = 4
+collision_mask = 3
+script = ExtResource("1_enemy")
+MoveSpeed = 3.4
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("Shape_body")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="VisualRoot"]
+mesh = SubResource("Mesh_body")
+
+[node name="MeleeTelegraph" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, -1.08, 0)
+mesh = SubResource("Mesh_melee_telegraph")
+
+[node name="RangedTelegraph" type="MeshInstance3D" parent="."]
+visible = false
+position = Vector3(0, -1.08, 0)
+mesh = SubResource("Mesh_ranged_telegraph")
+
+[node name="AimLine" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("Mesh_aim_line")
+
+[node name="Health" type="Node" parent="."]
+script = ExtResource("2_health")
+MaxHealth = 140.0
+
+[node name="Hurtbox" type="Area3D" parent="."]
+collision_layer = 64
+collision_mask = 8
+monitoring = false
+script = ExtResource("3_hurtbox")
+Faction = 2
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Hurtbox"]
+shape = SubResource("Shape_hurtbox")
+
+[node name="AttackHitbox" type="Area3D" parent="."]
+collision_layer = 16
+collision_mask = 32
+monitorable = false
+script = ExtResource("4_hitbox")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="AttackHitbox"]
+shape = SubResource("Shape_attack")
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_height_offset = 0.75
+radius = 0.74
+path_desired_distance = 0.35
+target_desired_distance = 1.8
+avoidance_enabled = false
