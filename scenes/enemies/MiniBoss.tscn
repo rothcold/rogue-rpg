@@ -1,9 +1,12 @@
-[gd_scene load_steps=16 format=3]
+[gd_scene load_steps=19 format=3]
 
 [ext_resource type="Script" path="res://scripts/enemies/MiniBoss.cs" id="1_enemy"]
 [ext_resource type="Script" path="res://scripts/combat/HealthComponent.cs" id="2_health"]
 [ext_resource type="Script" path="res://scripts/combat/Hurtbox3D.cs" id="3_hurtbox"]
 [ext_resource type="Script" path="res://scripts/combat/Hitbox3D.cs" id="4_hitbox"]
+[ext_resource type="Script" path="res://scripts/presentation/VisualStateDriver.cs" id="5_visual_state"]
+[ext_resource type="PackedScene" path="res://assets/models/g4/boss_g4.glb" id="6_boss_g4"]
+[ext_resource type="Script" path="res://scripts/presentation/BossAnimationTree.cs" id="7_boss_anim_tree"]
 
 [sub_resource type="StandardMaterial3D" id="Material_body"]
 albedo_color = Color(0.32, 0.05, 0.12, 1)
@@ -81,7 +84,32 @@ shape = SubResource("Shape_body")
 [node name="VisualRoot" type="Node3D" parent="."]
 
 [node name="Body" type="MeshInstance3D" parent="VisualRoot"]
+visible = false
 mesh = SubResource("Mesh_body")
+
+[node name="G4Proxy" parent="VisualRoot" instance=ExtResource("6_boss_g4")]
+position = Vector3(0, -1.15, 0)
+
+[node name="FXCoreSocket" type="BoneAttachment3D" parent="VisualRoot"]
+bone_name = &"Core"
+use_external_skeleton = true
+external_skeleton = NodePath("../G4Proxy/BossRig/Skeleton3D")
+
+[node name="WeaponTipSocket" type="BoneAttachment3D" parent="VisualRoot"]
+bone_name = &"WeaponTip"
+use_external_skeleton = true
+external_skeleton = NodePath("../G4Proxy/BossRig/Skeleton3D")
+
+[node name="RestraintSocket" type="BoneAttachment3D" parent="VisualRoot"]
+bone_name = &"Restraint"
+use_external_skeleton = true
+external_skeleton = NodePath("../G4Proxy/BossRig/Skeleton3D")
+
+[node name="AnimationTree" type="AnimationTree" parent="VisualRoot"]
+script = ExtResource("7_boss_anim_tree")
+
+[node name="VisualStateDriver" type="Node" parent="."]
+script = ExtResource("5_visual_state")
 
 [node name="MeleeTelegraph" type="MeshInstance3D" parent="."]
 visible = false

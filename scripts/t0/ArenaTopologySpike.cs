@@ -8,6 +8,8 @@ public partial class ArenaTopologySpike : Node3D
 {
     private static readonly Vector3 SpawnPoint = new(-6.0f, 0.0f, -3.0f);
     private static readonly Vector3 SafePad = Vector3.Zero;
+    private static NavigationMesh? _phaseINavigationMesh;
+    private static NavigationMesh? _phaseBossNavigationMesh;
 
     private readonly List<NavigationRegion3D> _regions = new();
     private Label? _statusLabel;
@@ -49,8 +51,12 @@ public partial class ArenaTopologySpike : Node3D
 
     private void CreatePhaseRegions()
     {
-        _regions.Add(CreateRegion("PhaseI", BuildRectangle(-8.0f, 8.0f, -5.0f, 5.0f)));
-        _regions.Add(CreateRegion("PhaseBoss", BuildBossTopology()));
+        _regions.Add(CreateRegion(
+            "PhaseI",
+            _phaseINavigationMesh ??= BuildRectangle(-8.0f, 8.0f, -5.0f, 5.0f)));
+        _regions.Add(CreateRegion(
+            "PhaseBoss",
+            _phaseBossNavigationMesh ??= BuildBossTopology()));
 
         for (var index = 0; index < _regions.Count; index++)
         {
