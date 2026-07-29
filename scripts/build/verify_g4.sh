@@ -32,6 +32,19 @@ test "$(find "$matrix" -type f -name '*.png' | wc -l | tr -d ' ')" = "450"
 test "$(find "$tier3" -type f -name '*.png' | wc -l | tr -d ' ')" = "4"
 test -z "$(find assets/models -name '*.blend1' -print -quit)"
 
+representative_role_hashes="$(
+  shasum -a 256 \
+    "$matrix/tier1/player/idle/deg090-color.png" \
+    "$matrix/tier1/chaser/idle/deg090-color.png" \
+    "$matrix/tier1/shooter/idle/deg090-color.png" \
+    "$matrix/tier1/boss/idle/deg090-color.png" |
+    awk '{print $1}' |
+    sort -u |
+    wc -l |
+    tr -d ' '
+)"
+test "$representative_role_hashes" = "4"
+
 scripts/build/verify_t8.sh
 godot-mono --path . -- --g4-screenshot-matrix
 
