@@ -2,24 +2,6 @@
 
 Deferred work captured during reviews. Not blocking current work unless noted.
 
-## G0.5 automated provenance/SHA-256 verification
-
-**Status:** Completed in `docs/art-direction/real-model-v1/PROVENANCE.md`; the approved image and selection metadata are now copied into the repository and the recorded hash matches.
-
-**What:** A small script verifying the SHA-256 of the file copied into `docs/art-direction/real-model-v1/` matches the recorded approved hash from `~/.gstack/projects/rogue-rpg/designs/real-model-style-20260727/approved.json`.
-
-**Why:** G0.5 is currently a manual copy step with no automated drift check — if the approved asset is later re-copied (e.g. a re-exported or re-compressed version), nothing catches the mismatch.
-
-**Pros:** Cheap to build; catches silent asset drift; could follow the existing `--tX-smoke` cmdline-gated pattern this repo already uses for other automated checks.
-
-**Cons:** Low urgency — a manual verification once at G0.5 is adequate for a first pass.
-
-**Context:** Surfaced during `/plan-eng-review` of the real-model design doc (2026-07-27). This repo's testing convention (see `tests/Integration/*Smoke.cs`) is the natural template to follow if this gets built.
-
-**Depends on:** G0.5 completing first (the file needs to exist before verifying it).
-
----
-
 ## Colorblind-safety validation for enemy identity colors
 
 **What:** Add a deuteranopia/protanopia simulation pass to the readability validation protocol (G0 or G4), confirming silhouette+structure differentiation holds even when color information is degraded.
@@ -81,3 +63,23 @@ Deferred work captured during reviews. Not blocking current work unless noted.
 **Context:** Surfaced during `/plan-ceo-review` (via `/autoplan`, 2026-07-27), Scope Decision #3. Taste decision, deferred to TODOS.md at the Final Approval Gate rather than accepted into this plan's task list.
 
 **Depends on:** Nothing blocking — can be built whenever, independent of the G0-G4 gate sequence.
+
+## Completed
+
+### G0.5 automated provenance/SHA-256 verification
+
+**Status:** Completed in `docs/art-direction/real-model-v1/PROVENANCE.md`; the approved image and selection metadata are now copied into the repository and the recorded hash matches.
+
+**What:** A small script verifying the SHA-256 of the file copied into `docs/art-direction/real-model-v1/` matches the recorded approved hash from `~/.gstack/projects/rogue-rpg/designs/real-model-style-20260727/approved.json`.
+
+**Why:** G0.5 is currently a manual copy step with no automated drift check — if the approved asset is later re-copied (e.g. a re-exported or re-compressed version), nothing catches the mismatch.
+
+**Pros:** Cheap to build; catches silent asset drift; could follow the existing `--tX-smoke` cmdline-gated pattern this repo already uses for other automated checks.
+
+**Cons:** Low urgency — a manual verification once at G0.5 is adequate for a first pass.
+
+**Context:** Surfaced during `/plan-eng-review` of the real-model design doc (2026-07-27). This repo's testing convention (see `tests/Integration/*Smoke.cs`) is the natural template to follow if this gets built.
+
+**Depends on:** G0.5 completing first (the file needs to exist before verifying it).
+
+**Completed:** v0.1.0.0 (2026-07-31)
