@@ -1,6 +1,6 @@
 # Shifting Arena
 
-Shifting Arena is a playable 2.5D roguelite action-RPG example built with Godot 4.7.1 Mono and C#. It demonstrates how to assemble a complete graybox game loop with responsive combat, enemy encounters, mid-run mutations, an arena transition, a mini-boss, restart-safe state management, and automated release checks.
+Shifting Arena is a playable 2.5D roguelite action-RPG example built with Godot 4.7.1 Mono and C#. It demonstrates how to assemble a complete compact game loop with responsive combat, enemy encounters, mid-run mutations, an arena transition, a mini-boss, restart-safe state management, and automated release checks.
 
 This repository is intended as a compact learning project and gameplay vertical slice, not a content-complete commercial roguelike.
 
@@ -29,6 +29,7 @@ The three mutations change the player's combat behavior:
 - Teaching encounters with melee, ranged, and mini-boss behavior.
 - Deterministic run phases with centralized pause ownership and safe failure recovery.
 - Combat telegraphs, contextual HUD, mutation UI, arena presentation, and generated audio cues.
+- A fully modeled industrial-biomechanical roster with authored rigs, animations, weapon sockets, and mutation variants.
 - Headless tests plus exported-build regression, rehearsal, and performance gates.
 - Universal macOS export support for Apple Silicon and Intel.
 
@@ -68,9 +69,11 @@ The active input type and relevant controls are shown in the in-game HUD.
 
 ```text
 scenes/                 Main arena and enemy scenes
+assets/models/          Runtime GLB models and Blender source files
 scripts/combat/         Damage, health, hitbox, and mutation systems
 scripts/encounters/     Wave and encounter orchestration
 scripts/enemies/        Enemy and projectile behavior
+scripts/art/            Reproducible Blender model generators
 scripts/presentation/   HUD, telegraphs, audio, and arena feedback
 scripts/run/            Run phases, pause ownership, restart, and recovery
 scripts/ui/             Mutation selection UI
@@ -89,10 +92,16 @@ godot-mono --headless --editor --path . --build-solutions --quit
 godot-mono --headless --path . tests/TestRunner.tscn
 ```
 
-On macOS, the full release gate builds the Universal app and runs all T0-T8 checks, including six repeated runs and a visible 60-second performance route:
+On macOS, the full formal-model release gate builds the Universal app, runs all T0-T8 checks, validates the model contracts, and regenerates the 450-image presentation matrix:
 
 ```sh
-scripts/build/verify_t8.sh
+scripts/build/verify_g4.sh
+```
+
+To use a Godot Mono executable at a custom path:
+
+```sh
+GODOT_MONO_BIN=/path/to/godot-mono scripts/build/verify_g4.sh
 ```
 
 The exported application is written to:
@@ -101,7 +110,7 @@ The exported application is written to:
 builds/ShiftingArena.app
 ```
 
-The local demo export is intentionally unsigned and not notarized. See [the T8 release checklist](docs/t8-release-checklist.md) for performance evidence and the remaining human playtest checklist.
+The local demo export is intentionally unsigned and not notarized. See [the G4 model acceptance record](docs/art-direction/real-model-v1/G4-ACCEPTANCE.md), [asset provenance](docs/art-direction/real-model-v1/PROVENANCE.md), and [the T8 release checklist](docs/t8-release-checklist.md) for automated evidence and the remaining human visual, motion, and playtest checks.
 
 ## Design goals
 
