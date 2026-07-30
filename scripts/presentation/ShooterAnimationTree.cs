@@ -116,7 +116,18 @@ public partial class ShooterAnimationTree : AnimationTree
         graph.AddNode("one_shot", oneShot, new Vector2(320.0f, 0.0f));
         graph.ConnectNode("one_shot", 0, "base_state");
         graph.ConnectNode("one_shot", 1, "fire");
-        graph.ConnectNode("output", 0, "one_shot");
+
+        graph.AddNode("hit_reaction_hurt", Clip("hurt"), new Vector2(180.0f, 320.0f));
+        var hitReaction = new AnimationNodeOneShot
+        {
+            MixMode = AnimationNodeOneShot.MixModeEnum.Blend,
+            FadeInTime = 0.02,
+            FadeOutTime = 0.08,
+        };
+        graph.AddNode("hit_reaction", hitReaction, new Vector2(560.0f, 0.0f));
+        graph.ConnectNode("hit_reaction", 0, "one_shot");
+        graph.ConnectNode("hit_reaction", 1, "hit_reaction_hurt");
+        graph.ConnectNode("output", 0, "hit_reaction");
         return graph;
     }
 

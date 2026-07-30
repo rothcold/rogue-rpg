@@ -21,6 +21,8 @@ public partial class VisualStateDriver : Node
         new("parameters/one_shot/request");
     private static readonly StringName DefaultOneShotStateParameter =
         new("parameters/one_shot_state/transition_request");
+    private static readonly StringName DefaultHitReactionRequestParameter =
+        new("parameters/hit_reaction/request");
     private static readonly StringName DefaultHitFlashParameter =
         new("hit_flash");
 
@@ -31,6 +33,8 @@ public partial class VisualStateDriver : Node
     [Export] public StringName MoveBlendParameter { get; set; } = DefaultMoveBlendParameter;
     [Export] public StringName OneShotRequestParameter { get; set; } = DefaultOneShotRequestParameter;
     [Export] public StringName OneShotStateParameter { get; set; } = DefaultOneShotStateParameter;
+    [Export] public StringName HitReactionRequestParameter { get; set; } =
+        DefaultHitReactionRequestParameter;
     [Export] public StringName HitFlashShaderParameter { get; set; } = DefaultHitFlashParameter;
     [Export(PropertyHint.Range, "0.02,0.5,0.01")]
     public float HitFlashSeconds { get; set; } = 0.12f;
@@ -40,6 +44,7 @@ public partial class VisualStateDriver : Node
     public bool CurrentClipLoops { get; private set; }
     public string LastOneShotClip { get; private set; } = string.Empty;
     public int OneShotCount { get; private set; }
+    public int HitReactionCount { get; private set; }
     public float NormalizedMoveSpeed { get; private set; }
     public Vector2 MoveBlend { get; private set; }
     public float HitFlashStrength { get; private set; }
@@ -142,6 +147,13 @@ public partial class VisualStateDriver : Node
             1.0f,
             0.0f,
             HitFlashSeconds);
+    }
+
+    public void PlayHitReaction()
+    {
+        HitReactionCount++;
+        PlayHitReactionFlash();
+        TrySetAnimationParameter(HitReactionRequestParameter, 1);
     }
 
     internal static Vector2 CalculateDirectionalBlend(

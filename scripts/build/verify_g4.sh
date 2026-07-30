@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+godot_bin="${GODOT_MONO_BIN:-godot-mono}"
+
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 acceptance="$project_root/docs/art-direction/real-model-v1/G4-ACCEPTANCE.md"
 matrix="$project_root/docs/art-direction/real-model-v1/acceptance/g4/matrix"
@@ -46,6 +48,6 @@ representative_role_hashes="$(
 test "$representative_role_hashes" = "4"
 
 scripts/build/verify_t8.sh
-godot-mono --path . -- --g4-screenshot-matrix
+"$godot_bin" --path . -- --g4-screenshot-matrix
 
 echo "G4_AUTOMATED_GATE_PASS matrix_files=450 tier3_runtime_files=4 human_visual_motion_review=pending"

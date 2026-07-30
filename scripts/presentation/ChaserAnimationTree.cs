@@ -97,7 +97,18 @@ public partial class ChaserAnimationTree : AnimationTree
                 index,
                 stateNames[index] == "move" ? "move_speed" : stateNames[index]);
         }
-        graph.ConnectNode("output", 0, "base_state");
+
+        graph.AddNode("hit_reaction_hurt", Clip("hurt"), new Vector2(-120.0f, 300.0f));
+        var hitReaction = new AnimationNodeOneShot
+        {
+            MixMode = AnimationNodeOneShot.MixModeEnum.Blend,
+            FadeInTime = 0.02,
+            FadeOutTime = 0.08,
+        };
+        graph.AddNode("hit_reaction", hitReaction, new Vector2(340.0f, 0.0f));
+        graph.ConnectNode("hit_reaction", 0, "base_state");
+        graph.ConnectNode("hit_reaction", 1, "hit_reaction_hurt");
+        graph.ConnectNode("output", 0, "hit_reaction");
         return graph;
     }
 

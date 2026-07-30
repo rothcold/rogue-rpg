@@ -204,7 +204,7 @@ public abstract partial class EnemyBase : CharacterBody3D
     {
         if (currentHealth < _lastHealth && currentHealth > 0.0f)
         {
-            VisualState.PlayHitReactionFlash();
+            VisualState.PlayHitReaction();
         }
         _lastHealth = currentHealth;
     }

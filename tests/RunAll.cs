@@ -1094,6 +1094,10 @@ public partial class RunAll : Node
         driver.SetState("hurt", false);
         Require(Mathf.IsEqualApprox(driver.HitFlashStrength, 1.0f),
             "Hurt state did not begin the shared hit-reaction flash.");
+        driver.SetState("move", true);
+        driver.PlayHitReaction();
+        Require(driver.HitReactionCount == 1 && driver.CurrentClip == "move",
+            "Hit reaction did not fire independently of the authoritative base state.");
         await ToSignal(GetTree().CreateTimer(0.2), SceneTreeTimer.SignalName.Timeout);
         Require(driver.HitFlashStrength < 0.1f,
             "Hit-reaction flash did not decay without changing gameplay timing.");
@@ -1304,11 +1308,18 @@ public partial class RunAll : Node
             shooter.GetNode<Skeleton3D>("VisualRoot/G2Proxy/ShooterRig/Skeleton3D");
         var shooterAnimationTree =
             shooter.GetNode<ShooterAnimationTree>("VisualRoot/AnimationTree");
+        var shooterVisualState = shooter.GetNode<VisualStateDriver>("VisualStateDriver");
         Require(shooterModel.Scale.IsEqualApprox(Vector3.One),
             "G2 shooter model was not imported at unit scale.");
         Require(shooterAnimationTree.ContractReady,
             $"G2 shooter animation contract was incomplete: " +
             $"{string.Join(", ", shooterAnimationTree.MissingClips)}.");
+        var shooterBaseClip = shooterVisualState.CurrentClip;
+        Require(shooter.Health.ApplyDamage(1.0f) &&
+            shooterVisualState.HitReactionCount == 1 &&
+            shooterVisualState.CurrentClip == shooterBaseClip &&
+            shooterAnimationTree.Get("parameters/hit_reaction/request").AsInt32() == 1,
+            "G2 shooter damage did not layer hurt feedback over its authoritative AI state.");
         Require(shooterSkeleton.GetBoneCount() <= 56,
             $"G2 shooter exceeded the 56-bone budget ({shooterSkeleton.GetBoneCount()}).");
         foreach (var requiredBone in new[]
@@ -1391,11 +1402,18 @@ public partial class RunAll : Node
             chaser.GetNode<Skeleton3D>("VisualRoot/G3Proxy/ChaserRig/Skeleton3D");
         var chaserAnimationTree =
             chaser.GetNode<ChaserAnimationTree>("VisualRoot/AnimationTree");
+        var chaserVisualState = chaser.GetNode<VisualStateDriver>("VisualStateDriver");
         Require(chaserModel.Scale.IsEqualApprox(Vector3.One),
             "G3 chaser model was not imported at unit scale.");
         Require(chaserAnimationTree.ContractReady,
             $"G3 chaser animation contract was incomplete: " +
             $"{string.Join(", ", chaserAnimationTree.MissingClips)}.");
+        var chaserBaseClip = chaserVisualState.CurrentClip;
+        Require(chaser.Health.ApplyDamage(1.0f) &&
+            chaserVisualState.HitReactionCount == 1 &&
+            chaserVisualState.CurrentClip == chaserBaseClip &&
+            chaserAnimationTree.Get("parameters/hit_reaction/request").AsInt32() == 1,
+            "G3 chaser damage did not layer hurt feedback over its authoritative AI state.");
         Require(chaserSkeleton.GetBoneCount() <= 56,
             $"G3 chaser exceeded the 56-bone budget ({chaserSkeleton.GetBoneCount()}).");
         foreach (var requiredBone in new[]
@@ -1460,11 +1478,18 @@ public partial class RunAll : Node
             boss.GetNode<Skeleton3D>("VisualRoot/G4Proxy/BossRig/Skeleton3D");
         var bossAnimationTree =
             boss.GetNode<BossAnimationTree>("VisualRoot/AnimationTree");
+        var bossVisualState = boss.GetNode<VisualStateDriver>("VisualStateDriver");
         Require(bossModel.Scale.IsEqualApprox(Vector3.One),
             "G4 boss model was not imported at unit scale.");
         Require(bossAnimationTree.ContractReady,
             $"G4 boss animation contract was incomplete: " +
             $"{string.Join(", ", bossAnimationTree.MissingClips)}.");
+        var bossBaseClip = bossVisualState.CurrentClip;
+        Require(boss.Health.ApplyDamage(1.0f) &&
+            bossVisualState.HitReactionCount == 1 &&
+            bossVisualState.CurrentClip == bossBaseClip &&
+            bossAnimationTree.Get("parameters/hit_reaction/request").AsInt32() == 1,
+            "G4 boss damage did not layer hurt feedback over its authoritative AI state.");
         Require(bossSkeleton.GetBoneCount() <= 96,
             $"G4 boss exceeded the 96-bone budget ({bossSkeleton.GetBoneCount()}).");
         foreach (var requiredBone in new[]
