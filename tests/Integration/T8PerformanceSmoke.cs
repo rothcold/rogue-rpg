@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Godot;
+using ShiftingArena.Actors.Player;
 using ShiftingArena.Combat;
 using ShiftingArena.Encounters;
 using ShiftingArena.Enemies;
@@ -24,6 +25,11 @@ public partial class T8PerformanceSmoke : Node
     private readonly List<double> _combatGpuSynchronizedUpperBoundMilliseconds = [];
     private readonly List<double> _combatWallMilliseconds = [];
     private readonly List<double> _transitionWallMilliseconds = [];
+    private readonly List<double> _combatDrawCalls = [];
+    private readonly List<double> _combatPrimitives = [];
+    private readonly HashSet<MutationId> _coveredMutations = [];
+    private readonly Dictionary<RunPhase, string> _phaseScreenshots = [];
+    private readonly Dictionary<RunPhase, int> _phaseScreenshotFrames = [];
 
     private bool _firstWaveKilled;
     private bool _secondWaveKilled;
@@ -37,6 +43,7 @@ public partial class T8PerformanceSmoke : Node
     private double _durationSeconds;
     private double _transitionSamplingUntilSeconds = -1.0;
     private ulong _previousFrameUsec;
+    private string _screenshotDirectory = string.Empty;
 
     public override async void _Ready()
     {
@@ -68,6 +75,10 @@ public partial class T8PerformanceSmoke : Node
         DisplayServer.WindowSetVsyncMode(DisplayServer.VSyncMode.Disabled);
         Engine.MaxFps = 0;
         RenderingServer.ViewportSetMeasureRenderTime(GetViewport().GetViewportRid(), true);
+        _screenshotDirectory = ProjectSettings.GlobalizePath("user://t8-performance-smoke");
+        var directoryError = DirAccess.MakeDirRecursiveAbsolute(_screenshotDirectory);
+        Require(directoryError == Error.Ok || directoryError == Error.AlreadyExists,
+            $"Could not create performance screenshot directory: {directoryError}.");
 
         var controller = GetNode<RunController>("../RunController");
         var encounter = GetNode<EncounterController>("../EncounterController");
@@ -81,6 +92,13 @@ public partial class T8PerformanceSmoke : Node
         while (ElapsedSeconds(startedUsec) < durationSeconds)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            // Automated visible runs may lose host-window focus when launched
+            // by CI or an agent. Focus pause is a player-facing behavior, not a
+            // performance condition, so keep the fixed route advancing.
+            if (controller.ActivePauseReasons.HasFlag(PauseReason.FocusLost))
+            {
+                controller.SetPauseReason(PauseReason.FocusLost, false);
+            }
             var elapsed = ElapsedSeconds(startedUsec);
             SampleFrame(controller.CurrentPhase, elapsed);
             DriveRoute(controller, encounter, enemies, elapsed);
@@ -100,9 +118,10 @@ public partial class T8PerformanceSmoke : Node
         {
             case RunPhase.ActI:
                 _sawActI = true;
+                CapturePhaseScreenshot(RunPhase.ActI, "ActI");
                 if (!_firstWaveKilled &&
                     elapsedSeconds >= _durationSeconds * 0.20 &&
-                    encounter.LivingEnemyCount == 1)
+                    encounter.LivingEnemyCount > 0)
                 {
                     KillLivingEnemies(enemies);
                     _firstWaveKilled = true;
@@ -110,7 +129,7 @@ public partial class T8PerformanceSmoke : Node
                 else if (_firstWaveKilled &&
                     !_secondWaveKilled &&
                     elapsedSeconds >= _durationSeconds * (22.0 / 60.0) &&
-                    encounter.LivingEnemyCount == 2)
+                    encounter.LivingEnemyCount > 0)
                 {
                     KillLivingEnemies(enemies);
                     _secondWaveKilled = true;
@@ -118,16 +137,32 @@ public partial class T8PerformanceSmoke : Node
                 break;
             case RunPhase.Mutation1 when !_mutationSelected:
                 GetNode<MutationSelectUI>("../HUD/MutationOverlay").ConfirmSelection(0);
+                _coveredMutations.Add(MutationId.WhirlingBlade);
                 _mutationSelected = true;
                 break;
             case RunPhase.TransitionII:
                 _sawTransition = true;
+                CapturePhaseScreenshot(RunPhase.TransitionII, "TransitionII");
                 break;
             case RunPhase.MutationPractice:
                 _sawPractice = true;
+                CapturePhaseScreenshot(RunPhase.MutationPractice, "MutationPractice");
+                var player = GetNode<PlayerController>("../Player");
+                if (elapsedSeconds >= _durationSeconds * 0.50 &&
+                    !_coveredMutations.Contains(MutationId.Aftershock))
+                {
+                    player.SetMutation(MutationId.Aftershock);
+                    _coveredMutations.Add(MutationId.Aftershock);
+                }
+                if (elapsedSeconds >= _durationSeconds * 0.54 &&
+                    !_coveredMutations.Contains(MutationId.Piercing))
+                {
+                    player.SetMutation(MutationId.Piercing);
+                    _coveredMutations.Add(MutationId.Piercing);
+                }
                 if (!_practiceKilled &&
-                    elapsedSeconds >= _durationSeconds * 0.70 &&
-                    encounter.LivingEnemyCount == 2)
+                    elapsedSeconds >= _durationSeconds * 0.58 &&
+                    encounter.LivingEnemyCount > 0)
                 {
                     KillLivingEnemies(enemies);
                     _practiceKilled = true;
@@ -135,9 +170,10 @@ public partial class T8PerformanceSmoke : Node
                 break;
             case RunPhase.MiniBoss:
                 _sawBoss = true;
+                CapturePhaseScreenshot(RunPhase.MiniBoss, "MiniBoss");
                 if (!_bossKilled &&
-                    elapsedSeconds >= _durationSeconds * (58.0 / 60.0) &&
-                    encounter.LivingEnemyCount == 1)
+                    elapsedSeconds >= _durationSeconds * 0.90 &&
+                    encounter.LivingEnemyCount > 0)
                 {
                     KillLivingEnemies(enemies);
                     _bossKilled = true;
@@ -178,6 +214,10 @@ public partial class T8PerformanceSmoke : Node
         var gpuMilliseconds = RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewportRid);
 
         _combatWallMilliseconds.Add(wallMilliseconds);
+        _combatDrawCalls.Add(RenderingServer.GetRenderingInfo(
+            RenderingServer.RenderingInfo.TotalDrawCallsInFrame));
+        _combatPrimitives.Add(RenderingServer.GetRenderingInfo(
+            RenderingServer.RenderingInfo.TotalPrimitivesInFrame));
         if (cpuMilliseconds > 0.0)
         {
             _combatCpuMilliseconds.Add(cpuMilliseconds);
@@ -198,13 +238,27 @@ public partial class T8PerformanceSmoke : Node
     private void ValidateAndReport(double durationSeconds)
     {
         Require(_sawActI && _sawTransition && _sawPractice && _sawBoss,
-            "The fixed route did not cover ACT I, transition, mutation practice, and mini boss.");
+            $"The fixed route did not cover all phases " +
+            $"(act_i={_sawActI}, transition={_sawTransition}, " +
+            $"practice={_sawPractice}, boss={_sawBoss}).");
         Require(_combatCpuMilliseconds.Count >= 120, "CPU timing returned too few valid combat samples.");
         Require(
             _combatGpuMilliseconds.Count >= 120 ||
             _combatGpuSynchronizedUpperBoundMilliseconds.Count >= 120,
             "GPU timing returned too few native or synchronized samples.");
         Require(_transitionWallMilliseconds.Count > 0, "The arena transition produced no visible-frame samples.");
+        Require(_combatDrawCalls.Count >= 120 && _combatPrimitives.Count >= 120,
+            "RenderingServer returned too few draw-call or primitive samples.");
+        Require(_coveredMutations.SetEquals(
+                [MutationId.WhirlingBlade, MutationId.Aftershock, MutationId.Piercing]),
+            "The fixed route did not cycle all three mutations.");
+        Require(_phaseScreenshots.Count == 4,
+            "The performance route did not capture all four phase screenshots.");
+        foreach (var screenshotPath in _phaseScreenshots.Values)
+        {
+            Require(FileAccess.FileExists(screenshotPath),
+                $"Performance screenshot was not written: {screenshotPath}.");
+        }
 
         var cpuP95 = Percentile(_combatCpuMilliseconds, 0.95);
         var hasNativeGpuTiming = _combatGpuMilliseconds.Count >= 120;
@@ -215,6 +269,8 @@ public partial class T8PerformanceSmoke : Node
             0.95);
         var wallP95 = Percentile(_combatWallMilliseconds, 0.95);
         var transitionMax = _transitionWallMilliseconds.Max();
+        var drawCallsP95 = Percentile(_combatDrawCalls, 0.95);
+        var primitivesP95 = Percentile(_combatPrimitives, 0.95);
 
         Require(cpuP95 < CpuBudgetMilliseconds,
             $"Combat CPU p95 was {Format(cpuP95)} ms; budget is under {Format(CpuBudgetMilliseconds)} ms.");
@@ -231,7 +287,10 @@ public partial class T8PerformanceSmoke : Node
             $"renderer={renderer} vsync={vsync} gpu_metric={gpuMetric} cpu_p95_ms={Format(cpuP95)} " +
             $"gpu_p95_ms={Format(gpuP95)} combat_wall_p95_ms={Format(wallP95)} " +
             $"transition_max_ms={Format(transitionMax)} combat_frames={_combatWallMilliseconds.Count} " +
-            $"transition_frames={_transitionWallMilliseconds.Count}");
+            $"transition_frames={_transitionWallMilliseconds.Count} " +
+            $"draw_calls_p95={Format(drawCallsP95)} primitives_p95={Format(primitivesP95)} " +
+            $"mutations={_coveredMutations.Count} screenshots={_phaseScreenshots.Count} " +
+            $"screenshot_dir={_screenshotDirectory}");
     }
 
     private static double ParseDuration(string[] args)
@@ -274,6 +333,35 @@ public partial class T8PerformanceSmoke : Node
         {
             enemy.Health.ApplyDamage(9999.0f);
         }
+    }
+
+    private void CapturePhaseScreenshot(RunPhase phase, string fileStem)
+    {
+        if (_phaseScreenshots.ContainsKey(phase))
+        {
+            return;
+        }
+
+        _phaseScreenshotFrames.TryGetValue(phase, out var stableFrames);
+        stableFrames++;
+        _phaseScreenshotFrames[phase] = stableFrames;
+        // TransitionII can validly complete after two physics frames once the
+        // navigation map is ready. Its first rendered frame is the artifact
+        // under test; combat phases still wait for three stable frames.
+        var requiredStableFrames = phase == RunPhase.TransitionII ? 1 : 3;
+        if (stableFrames < requiredStableFrames)
+        {
+            return;
+        }
+
+        var resourcePath = $"user://t8-performance-smoke/{fileStem}.png";
+        var image = GetViewport().GetTexture().GetImage();
+        var error = image.SavePng(ProjectSettings.GlobalizePath(resourcePath));
+        Require(error == Error.Ok, $"Could not save {phase} screenshot: {error}.");
+        _phaseScreenshots.Add(phase, resourcePath);
+        // PNG encoding is harness overhead, not game frame time. Reset the
+        // wall-clock baseline so screenshot I/O cannot fail the transition budget.
+        _previousFrameUsec = Time.GetTicksUsec();
     }
 
     private static void Require(bool condition, string message)

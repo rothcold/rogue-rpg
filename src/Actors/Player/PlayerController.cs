@@ -34,6 +34,7 @@ public partial class PlayerController : CharacterBody3D
 
     private Camera3D _camera = null!;
     private Node3D _visualRoot = null!;
+    private VisualStateDriver _visualState = null!;
     private Node3D _attackVisual = null!;
     private InputDeviceManager _deviceManager = null!;
     private RunController _runController = null!;
@@ -73,10 +74,26 @@ public partial class PlayerController : CharacterBody3D
         return elapsedSeconds >= 0.06f && elapsedSeconds <= 0.30f;
     }
 
+    internal static Vector3 ResolveFacingDirectionForState(
+        PlayerState state,
+        Vector3 liveAimDirection,
+        Vector3 attackDirection,
+        Vector3 rollDirection)
+    {
+        return state switch
+        {
+            PlayerState.AttackWindup or PlayerState.AttackActive or PlayerState.AttackRecovery =>
+                attackDirection,
+            PlayerState.Roll => rollDirection,
+            _ => liveAimDirection,
+        };
+    }
+
     public override void _Ready()
     {
         _camera = GetNode<Camera3D>("../CameraRig/Camera3D");
         _visualRoot = GetNode<Node3D>("VisualRoot");
+        _visualState = GetNode<VisualStateDriver>("VisualStateDriver");
         _attackVisual = GetNode<Node3D>("AttackVisual");
         _slashVisual = GetNode<Node3D>("AttackVisual/Slash");
         _pierceVisual = GetNode<Node3D>("AttackVisual/Pierce");
@@ -100,6 +117,8 @@ public partial class PlayerController : CharacterBody3D
         _lastHealth = _health.CurrentHealth;
         UpdateHealthHud(_health.CurrentHealth, _health.MaxHealth);
         UpdateMutationHud();
+        UpdateMutationParts();
+        _visualState.SetState("idle", true);
     }
 
     public void SetMutation(MutationId id)
@@ -107,6 +126,7 @@ public partial class PlayerController : CharacterBody3D
         SelectedMutation = id;
         _selectedDefinition = Array.Find(_mutations, definition => definition.Id == id);
         UpdateMutationHud();
+        UpdateMutationParts();
         if (id != MutationId.None)
         {
             _presentation.PlayMutationSelected();
@@ -131,8 +151,12 @@ public partial class PlayerController : CharacterBody3D
         if (aimDirection.LengthSquared() > 0.0001f)
         {
             _lastAimDirection = aimDirection.Normalized();
-            _visualRoot.LookAt(_visualRoot.GlobalPosition + _lastAimDirection, Vector3.Up);
         }
+        FaceVisual(ResolveFacingDirectionForState(
+            State,
+            _lastAimDirection,
+            _attackDirection,
+            _rollDirection));
 
         switch (State)
         {
@@ -171,6 +195,10 @@ public partial class PlayerController : CharacterBody3D
         State = PlayerState.AttackWindup;
         _stateTime = AttackWindupSeconds;
         Velocity = Vector3.Zero;
+        FaceVisual(_attackDirection);
+        _visualState.SetState(
+            SelectedMutation == MutationId.Piercing ? "attack_piercing" : "attack",
+            false);
         _presentation.PlayPlayerAttack(SelectedMutation == MutationId.Piercing);
         return true;
     }
@@ -193,13 +221,22 @@ public partial class PlayerController : CharacterBody3D
         _rollCooldown = RollCooldownSeconds;
         CollisionMask = 1;
         State = PlayerState.Roll;
-        _visualRoot.Scale = new Vector3(1.18f, 0.62f, 1.18f);
+        FaceVisual(_rollDirection);
+        _visualState.SetState("roll", false);
         _presentation.PlayRoll();
         return true;
     }
 
     private void ProcessMove(Vector3 moveDirection)
     {
+        var normalizedSpeed = MoveSpeed > 0.0f
+            ? Mathf.Clamp(Velocity.Length() / MoveSpeed, 0.0f, 1.0f)
+            : 0.0f;
+        _visualState.SetDirectionalMovement(moveDirection, _lastAimDirection, normalizedSpeed);
+        _visualState.SetState(
+            moveDirection.LengthSquared() > 0.0001f ? "move" : "idle",
+            true);
+
         if (Input.IsActionJustPressed("primary_attack"))
         {
             BeginAttackForDirection(_lastAimDirection);
@@ -213,6 +250,10 @@ public partial class PlayerController : CharacterBody3D
 
         Velocity = moveDirection * MoveSpeed;
         MoveAndSlide();
+        _visualState.SetDirectionalMovement(
+            moveDirection,
+            _lastAimDirection,
+            moveDirection.Length());
     }
 
     private void ProcessAttackWindup(float delta, Vector3 moveDirection)
@@ -273,6 +314,10 @@ public partial class PlayerController : CharacterBody3D
 
         State = nextState;
         _stateTime = nextDuration;
+        if (nextState == PlayerState.Move)
+        {
+            _visualState.SetState("idle", true);
+        }
     }
 
     private void ProcessRoll(float delta)
@@ -289,8 +334,8 @@ public partial class PlayerController : CharacterBody3D
         _hurtbox.IsInvulnerable = false;
         CollisionMask = _normalCollisionMask;
         Velocity = Vector3.Zero;
-        _visualRoot.Scale = Vector3.One;
         State = PlayerState.Move;
+        _visualState.SetState("idle", true);
         TriggerAftershockIfSelected();
     }
 
@@ -340,6 +385,7 @@ public partial class PlayerController : CharacterBody3D
             _attackVisual.Visible = false;
             State = PlayerState.Hurt;
             _stateTime = 0.15f;
+            _visualState.SetState("hurt", false);
             _presentation.PlayPlayerHurt();
         }
         _lastHealth = currentHealth;
@@ -353,7 +399,7 @@ public partial class PlayerController : CharacterBody3D
         _attackHitbox.Deactivate();
         _attackVisual.Visible = false;
         _visualRoot.Visible = true;
-        _visualRoot.Scale = Vector3.One;
+        _visualState.SetState("death", false);
         _presentation.PlayPlayerHurt();
         _runController.RequestPlayerDefeated();
     }
@@ -414,6 +460,7 @@ public partial class PlayerController : CharacterBody3D
         _attackVisual.GlobalPosition = _attackHitbox.GlobalPosition;
         _attackVisual.LookAt(_attackVisual.GlobalPosition + _attackDirection, Vector3.Up);
         ShowAttackVisual(_slashVisual);
+        _visualState.PlayOneShot("whirl_second_hit");
         _presentation.PlayWhirl();
         WhirlSecondPassCount++;
     }
@@ -437,6 +484,7 @@ public partial class PlayerController : CharacterBody3D
         _attackVisual.GlobalPosition = GlobalPosition + (Vector3.Down * 0.65f);
         _attackVisual.Rotation = Vector3.Zero;
         ShowAttackVisual(_aftershockVisual);
+        _visualState.PlayOneShot("aftershock_burst");
         _presentation.PlayAftershock();
         AftershockTriggerCount++;
     }
@@ -447,6 +495,37 @@ public partial class PlayerController : CharacterBody3D
         _pierceVisual.Visible = activeVisual == _pierceVisual;
         _aftershockVisual.Visible = activeVisual == _aftershockVisual;
         _attackVisual.Visible = true;
+    }
+
+    private void UpdateMutationParts()
+    {
+        SetMutationPartVisible("WhirlingBlade", SelectedMutation == MutationId.WhirlingBlade);
+        SetMutationPartVisible("Aftershock", SelectedMutation == MutationId.Aftershock);
+        SetMutationPartVisible("PiercingThrust", SelectedMutation == MutationId.Piercing);
+        if (_visualRoot.FindChild("CeramicBlade", true, false) is Node3D baseBlade)
+        {
+            baseBlade.Visible = SelectedMutation != MutationId.Piercing;
+        }
+    }
+
+    private void SetMutationPartVisible(string partName, bool visible)
+    {
+        var part = _visualRoot.GetNodeOrNull<Node3D>($"MutationParts/{partName}");
+        if (part is not null)
+        {
+            part.Visible = visible;
+        }
+    }
+
+    private void FaceVisual(Vector3 direction)
+    {
+        direction.Y = 0.0f;
+        if (direction.LengthSquared() <= 0.0001f)
+        {
+            return;
+        }
+
+        _visualRoot.LookAt(_visualRoot.GlobalPosition + direction.Normalized(), Vector3.Up);
     }
 
     private void OnHitConfirmed(string tag, Vector3 position)

@@ -73,11 +73,16 @@ public partial class MiniBoss : EnemyBase
                     SetState(State.RangedWindup, 0.9f);
                     break;
                 }
-                Velocity = GetChaseDirection(frameSeconds) * MoveSpeed;
+                var chaseDirection = GetChaseDirection(frameSeconds);
+                FaceDirection(chaseDirection);
+                Velocity = chaseDirection * MoveSpeed;
+                VisualState.SetMoveSpeed(
+                    MoveSpeed > 0.0f ? Mathf.Clamp(Velocity.Length() / MoveSpeed, 0.0f, 1.0f) : 0.0f);
+                VisualState.SetState(Velocity.LengthSquared() > 0.0001f ? "move" : "idle", true);
                 MoveAndSlide();
                 break;
             case State.MeleeWindup when _timer <= 0.0f:
-                BeginMeleeAttack();
+                BeginMeleeAttack(DirectionToPlayer());
                 break;
             case State.MeleeActive when _timer <= 0.0f:
                 AttackHitbox.Deactivate();
@@ -98,9 +103,19 @@ public partial class MiniBoss : EnemyBase
         }
     }
 
-    private void BeginMeleeAttack()
+    internal void BeginMeleeAttackForDirectionForTest(Vector3 direction)
     {
-        var direction = DirectionToPlayer();
+        BeginMeleeAttack(direction);
+    }
+
+    private void BeginMeleeAttack(Vector3 direction)
+    {
+        direction = ResolvePlanarFacingDirection(direction);
+        if (direction == Vector3.Zero)
+        {
+            direction = Vector3.Forward;
+        }
+        FaceDirection(direction);
         AttackHitbox.GlobalPosition = GlobalPosition + (direction * (MeleeRange * 0.5f));
         AttackHitbox.Activate(
             new DamageInfo(MeleeDamage, Faction.Enemy, direction, 0.0f, "boss_slash"),
@@ -114,13 +129,15 @@ public partial class MiniBoss : EnemyBase
 
     private void FireProjectile()
     {
+        FaceDirection(DirectionToPlayer());
         var projectile = new EnemyProjectile();
         var shape = new CollisionShape3D { Shape = new SphereShape3D { Radius = 0.26f } };
         projectile.AddChild(shape);
         GetParent().AddChild(projectile);
-        projectile.GlobalPosition = GlobalPosition + Vector3.Up * 0.2f;
+        projectile.GlobalPosition = ResolveProjectileOrigin();
         projectile.Initialize(DirectionToPlayer(), ProjectileSpeed, ProjectileDamage);
         _activeProjectiles.Add(projectile);
+        VisualState.PlayOneShot("ranged_fire");
         Presentation.PlayEnemyAttack(true, true);
     }
 
@@ -131,22 +148,29 @@ public partial class MiniBoss : EnemyBase
         HideTelegraphs();
         if (state == State.MeleeWindup)
         {
+            FaceDirection(DirectionToPlayer());
             _meleeTelegraph.Visible = true;
             Presentation.PlayEnemyWindup(false, true);
         }
         else if (state == State.RangedWindup)
         {
+            FaceDirection(DirectionToPlayer());
             _rangedTelegraph.Visible = true;
             _aimLine.Visible = true;
             UpdateAimLine();
             Presentation.PlayEnemyWindup(true, true);
         }
-        VisualRoot.Scale = state switch
-        {
-            State.MeleeWindup => new Vector3(1.35f, 0.7f, 1.35f),
-            State.RangedWindup => new Vector3(0.75f, 1.4f, 0.75f),
-            _ => Vector3.One,
-        };
+        VisualState.SetMoveSpeed(0.0f);
+        VisualState.SetState(
+            state switch
+            {
+                State.MeleeWindup => "melee_windup",
+                State.MeleeActive => "melee_attack",
+                State.RangedWindup => "ranged_windup",
+                State.Chase => "idle",
+                _ => "idle",
+            },
+            state == State.Chase);
     }
 
     private void CleanupProjectiles()
@@ -182,6 +206,7 @@ public partial class MiniBoss : EnemyBase
 
     private void UpdateAimLine()
     {
+        FaceDirection(DirectionToPlayer());
         var target = Player.GlobalPosition;
         var origin = GlobalPosition;
         var direction = target - origin;

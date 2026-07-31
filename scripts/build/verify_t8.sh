@@ -51,8 +51,10 @@ lipo -archs "$app_binary" | grep -qw x86_64
 "$app_binary" --headless -- --t5-navigation-failure-smoke
 "$app_binary" --headless -- --t6-mutations-smoke
 "$app_binary" --headless -- --t7-presentation-smoke
+"$app_binary" --headless -- --gx-alignment-smoke
+"$app_binary" --headless -- --g2-interface-smoke
 "$app_binary" --headless -- --t8-rehearsal-smoke
-"$app_binary" --verbose -- \
+"$app_binary" -- \
   --t8-performance-smoke \
   "--t8-performance-duration=$performance_duration" | tee "$performance_log"
 grep -q '^T8_PERFORMANCE_PASS ' "$performance_log"

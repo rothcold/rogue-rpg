@@ -1,0 +1,30 @@
+{
+  "date": "2026-07-30",
+  "url": "local://ShiftingArena",
+  "branch": "feat/real-model",
+  "commit": "5b02101",
+  "healthScore": 100,
+  "categoryScores": {
+    "console": 100,
+    "links": 100,
+    "visual": 100,
+    "functional": 100,
+    "ux": 100,
+    "performance": 100,
+    "content": 100,
+    "accessibility": 100
+  },
+  "issues": [
+    {
+      "id": "ISSUE-001",
+      "title": "Committed G4 role screenshots contained stale repeated evidence",
+      "severity": "medium",
+      "status": "verified",
+      "commit": "5b02101"
+    }
+  ],
+  "limitations": [
+    "Computer Use service unavailable; covered through real-render integration harnesses instead",
+    "Human visual, motion, and physical-keyboard sign-off remains pending"
+  ]
+}

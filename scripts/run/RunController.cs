@@ -60,6 +60,7 @@ internal enum PendingRunRequest
 public partial class RunController : Node
 {
     private const int NavigationCheckDeadlineFrames = 120;
+    internal const ulong TerminalHoldPhysicsFrames = 30;
 
     private static int _reloadSmokeGeneration;
 
@@ -433,7 +434,7 @@ public partial class RunController : Node
             if (nextPhase is RunPhase.Victory or RunPhase.Defeat)
             {
                 _pending.Clear();
-                QueueRequestAt(PendingRunRequest.ShowResults, frame);
+                QueueRequestAt(PendingRunRequest.ShowResults, frame + TerminalHoldPhysicsFrames);
             }
             return;
         }

@@ -1,4 +1,4 @@
-[gd_scene load_steps=51 format=3]
+[gd_scene load_steps=60 format=3]
 
 [ext_resource type="Script" path="res://scripts/t0/ArenaTopologySpike.cs" id="1_spike"]
 [ext_resource type="Script" path="res://src/Autoload/InputDeviceManager.cs" id="2_input"]
@@ -19,6 +19,15 @@
 [ext_resource type="Script" path="res://tests/Integration/T7PresentationExportSmoke.cs" id="17_t7_smoke"]
 [ext_resource type="Script" path="res://tests/Integration/T8RehearsalExportSmoke.cs" id="18_t8_rehearsal"]
 [ext_resource type="Script" path="res://tests/Integration/T8PerformanceSmoke.cs" id="19_t8_performance"]
+[ext_resource type="Script" path="res://scripts/presentation/VisualStateDriver.cs" id="20_visual_state"]
+[ext_resource type="PackedScene" path="res://assets/models/g1/player_g1.glb" id="21_player_g1"]
+[ext_resource type="Script" path="res://scripts/presentation/PlayerAnimationTree.cs" id="22_player_anim_tree"]
+[ext_resource type="Script" path="res://tests/Integration/GXWeaponAlignmentSmoke.cs" id="23_gx_alignment"]
+[ext_resource type="Script" path="res://tests/Integration/G2ShooterInterfaceSmoke.cs" id="24_g2_interface"]
+[ext_resource type="PackedScene" path="res://assets/models/g4/player_mutations/whirling_blade_g4.glb" id="25_whirling_g4"]
+[ext_resource type="PackedScene" path="res://assets/models/g4/player_mutations/aftershock_g4.glb" id="26_aftershock_g4"]
+[ext_resource type="PackedScene" path="res://assets/models/g4/player_mutations/piercing_thrust_g4.glb" id="27_piercing_g4"]
+[ext_resource type="Script" path="res://tests/Integration/G4ScreenshotMatrixSmoke.cs" id="28_g4_matrix"]
 
 [sub_resource type="StandardMaterial3D" id="Material_floor"]
 albedo_color = Color(0.12, 0.16, 0.2, 1)
@@ -225,6 +234,18 @@ script = ExtResource("18_t8_rehearsal")
 process_mode = 3
 script = ExtResource("19_t8_performance")
 
+[node name="GXWeaponAlignmentSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("23_gx_alignment")
+
+[node name="G2ShooterInterfaceSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("24_g2_interface")
+
+[node name="G4ScreenshotMatrixSmoke" type="Node" parent="."]
+process_mode = 3
+script = ExtResource("28_g4_matrix")
+
 [node name="EnemyContainer" type="Node3D" parent="."]
 
 [node name="EnemySpawns" type="Node3D" parent="."]
@@ -347,11 +368,70 @@ shape = SubResource("Shape_player")
 [node name="VisualRoot" type="Node3D" parent="Player"]
 
 [node name="Body" type="MeshInstance3D" parent="Player/VisualRoot"]
+visible = false
 mesh = SubResource("Mesh_player")
 
 [node name="AimNose" type="MeshInstance3D" parent="Player/VisualRoot"]
+visible = false
 position = Vector3(0, 0.05, -0.72)
 mesh = SubResource("Mesh_aim")
+
+[node name="G1Proxy" parent="Player/VisualRoot" instance=ExtResource("21_player_g1")]
+position = Vector3(0, -0.8, 0)
+
+[node name="FXCoreSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
+bone_name = &"Core"
+use_external_skeleton = true
+external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="WeaponTipSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
+bone_name = &"WeaponTip"
+use_external_skeleton = true
+external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="WhirlingTipSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
+bone_name = &"WhirlingTip"
+use_external_skeleton = true
+external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="RestraintSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
+bone_name = &"Restraint"
+use_external_skeleton = true
+external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="AnimationTree" type="AnimationTree" parent="Player/VisualRoot"]
+script = ExtResource("22_player_anim_tree")
+
+[node name="MutationParts" type="Node3D" parent="Player/VisualRoot"]
+
+[node name="WhirlingBlade" type="BoneAttachment3D" parent="Player/VisualRoot/MutationParts"]
+visible = false
+bone_name = &"MutationWhirl"
+use_external_skeleton = true
+external_skeleton = NodePath("../../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="WhirlingBladeG4" parent="Player/VisualRoot/MutationParts/WhirlingBlade" instance=ExtResource("25_whirling_g4")]
+rotation_degrees = Vector3(-105, 0, 14)
+
+[node name="Aftershock" type="BoneAttachment3D" parent="Player/VisualRoot/MutationParts"]
+visible = false
+bone_name = &"AftershockEmitter"
+use_external_skeleton = true
+external_skeleton = NodePath("../../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="AftershockG4" parent="Player/VisualRoot/MutationParts/Aftershock" instance=ExtResource("26_aftershock_g4")]
+
+[node name="PiercingThrust" type="BoneAttachment3D" parent="Player/VisualRoot/MutationParts"]
+visible = false
+bone_name = &"MutationPierce"
+use_external_skeleton = true
+external_skeleton = NodePath("../../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="PiercingThrustG4" parent="Player/VisualRoot/MutationParts/PiercingThrust" instance=ExtResource("27_piercing_g4")]
+rotation_degrees = Vector3(90, 0, 0)
+
+[node name="VisualStateDriver" type="Node" parent="Player"]
+script = ExtResource("20_visual_state")
 
 [node name="AttackVisual" type="Node3D" parent="Player"]
 visible = false

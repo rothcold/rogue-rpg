@@ -28,6 +28,8 @@ touch builds/.gdignore
 "$app_binary" --headless -- --t5-navigation-failure-smoke
 "$app_binary" --headless -- --t6-mutations-smoke
 "$app_binary" --headless -- --t7-presentation-smoke
+"$app_binary" --headless -- --gx-alignment-smoke
+"$app_binary" --headless -- --g2-interface-smoke
 
 file "$app_binary"
 git diff --check

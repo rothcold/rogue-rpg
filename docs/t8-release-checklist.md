@@ -55,9 +55,10 @@ Record the final marker here:
 
 ```text
 T8_PERFORMANCE_PASS duration_s=60 resolution=1920x1080 renderer=gl_compatibility
-vsync=Disabled gpu_metric=force_draw_sync_upper_bound cpu_p95_ms=0.252
-gpu_p95_ms=0.857 combat_wall_p95_ms=3.959 transition_max_ms=4.972
-combat_frames=23880 transition_frames=831
+vsync=Disabled gpu_metric=force_draw_sync_upper_bound cpu_p95_ms=0.461
+gpu_p95_ms=1.207 combat_wall_p95_ms=18.738 transition_max_ms=32.469
+combat_frames=3611 transition_frames=126 draw_calls_p95=155
+primitives_p95=15434 mutations=3 screenshots=4
 ```
 
 ## Human acceptance — intentionally deferred

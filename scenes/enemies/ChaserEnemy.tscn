@@ -1,9 +1,12 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Script" path="res://scripts/enemies/ChaserEnemy.cs" id="1_enemy"]
 [ext_resource type="Script" path="res://scripts/combat/HealthComponent.cs" id="2_health"]
 [ext_resource type="Script" path="res://scripts/combat/Hurtbox3D.cs" id="3_hurtbox"]
 [ext_resource type="Script" path="res://scripts/combat/Hitbox3D.cs" id="4_hitbox"]
+[ext_resource type="Script" path="res://scripts/presentation/VisualStateDriver.cs" id="5_visual_state"]
+[ext_resource type="PackedScene" path="res://assets/models/g3/chaser_g3.glb" id="6_chaser_g3"]
+[ext_resource type="Script" path="res://scripts/presentation/ChaserAnimationTree.cs" id="7_chaser_anim_tree"]
 
 [sub_resource type="StandardMaterial3D" id="Material_body"]
 albedo_color = Color(0.88, 0.18, 0.24, 1)
@@ -51,7 +54,32 @@ shape = SubResource("Shape_body")
 [node name="VisualRoot" type="Node3D" parent="."]
 
 [node name="Body" type="MeshInstance3D" parent="VisualRoot"]
+visible = false
 mesh = SubResource("Mesh_body")
+
+[node name="G3Proxy" parent="VisualRoot" instance=ExtResource("6_chaser_g3")]
+position = Vector3(0, -0.75, 0)
+
+[node name="FXCoreSocket" type="BoneAttachment3D" parent="VisualRoot"]
+bone_name = &"Core"
+use_external_skeleton = true
+external_skeleton = NodePath("../G3Proxy/ChaserRig/Skeleton3D")
+
+[node name="WeaponTipSocket" type="BoneAttachment3D" parent="VisualRoot"]
+bone_name = &"WeaponTip"
+use_external_skeleton = true
+external_skeleton = NodePath("../G3Proxy/ChaserRig/Skeleton3D")
+
+[node name="RestraintSocket" type="BoneAttachment3D" parent="VisualRoot"]
+bone_name = &"Restraint"
+use_external_skeleton = true
+external_skeleton = NodePath("../G3Proxy/ChaserRig/Skeleton3D")
+
+[node name="AnimationTree" type="AnimationTree" parent="VisualRoot"]
+script = ExtResource("7_chaser_anim_tree")
+
+[node name="VisualStateDriver" type="Node" parent="."]
+script = ExtResource("5_visual_state")
 
 [node name="Telegraph" type="MeshInstance3D" parent="."]
 visible = false

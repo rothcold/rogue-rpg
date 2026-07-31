@@ -1,0 +1,12 @@
+{
+  "approved_variant": "B",
+  "approach": "Industrial restrained organism",
+  "feedback": "Synthetic organism dominant",
+  "date": "2026-07-27T19:56:37+08:00",
+  "screen": "player model style concept",
+  "branch": "feat/real-model",
+  "source_image": "/Users/rothcold/.codex/generated_images/019f97c7-d7aa-7cf2-a647-f6ea517dc32e/call_cpu8OfIG2zGCSmMS6LazIpFA.png",
+  "repository_copy": "docs/art-direction/real-model-v1/approved-player-style-b.png",
+  "sha256": "f3424629f57af662240eb19233da48ee1f5e426440a61542d6c1a11fad155586",
+  "generation_tool": "OpenAI built-in image generation"
+}

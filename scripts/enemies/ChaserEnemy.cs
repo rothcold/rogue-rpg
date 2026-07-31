@@ -50,11 +50,16 @@ public partial class ChaserEnemy : EnemyBase
                     SetState(State.Windup, TeachingSweep ? 1.0f : 0.5f);
                     break;
                 }
-                Velocity = GetChaseDirection(frameSeconds) * MoveSpeed;
+                var chaseDirection = GetChaseDirection(frameSeconds);
+                FaceDirection(chaseDirection);
+                Velocity = chaseDirection * MoveSpeed;
+                VisualState.SetMoveSpeed(
+                    MoveSpeed > 0.0f ? Mathf.Clamp(Velocity.Length() / MoveSpeed, 0.0f, 1.0f) : 0.0f);
+                VisualState.SetState(Velocity.LengthSquared() > 0.0001f ? "move" : "idle", true);
                 MoveAndSlide();
                 break;
             case State.Windup when _timer <= 0.0f:
-                BeginAttack();
+                BeginAttack(DirectionToPlayer());
                 break;
             case State.Active when _timer <= 0.0f:
                 AttackHitbox.Deactivate();
@@ -66,9 +71,20 @@ public partial class ChaserEnemy : EnemyBase
         }
     }
 
-    private void BeginAttack()
+    internal void BeginAttackForDirectionForTest(Vector3 direction, bool teachingSweep)
     {
-        var direction = DirectionToPlayer();
+        TeachingSweep = teachingSweep;
+        BeginAttack(direction);
+    }
+
+    private void BeginAttack(Vector3 direction)
+    {
+        direction = ResolvePlanarFacingDirection(direction);
+        if (direction == Vector3.Zero)
+        {
+            direction = Vector3.Forward;
+        }
+        FaceDirection(direction);
         var range = TeachingSweep ? 3.2f : 1.9f;
         AttackHitbox.GlobalPosition = GlobalPosition + (direction * (range * 0.5f));
         AttackHitbox.Activate(
@@ -95,8 +111,16 @@ public partial class ChaserEnemy : EnemyBase
                 : Vector3.One;
             Presentation.PlayEnemyWindup(false, false);
         }
-        VisualRoot.Scale = state == State.Windup
-            ? new Vector3(1.3f, 0.72f, 1.3f)
-            : Vector3.One;
+        VisualState.SetMoveSpeed(0.0f);
+        VisualState.SetState(
+            state switch
+            {
+                State.Windup => "windup",
+                State.Active when TeachingSweep => "attack_sweep",
+                State.Active => "attack",
+                State.Chase => "idle",
+                _ => "idle",
+            },
+            state == State.Chase);
     }
 }

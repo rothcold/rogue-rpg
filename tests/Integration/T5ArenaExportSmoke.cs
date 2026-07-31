@@ -113,7 +113,7 @@ public partial class T5ArenaExportSmoke : Node
         boss.Health.ApplyDamage(9999.0f);
         await WaitFor(
             () => controller.CurrentPhase == RunPhase.Results,
-            30,
+            45,
             "Boss defeat did not advance through Victory to Results.");
 
         _fullLoopReloadGeneration = 1;

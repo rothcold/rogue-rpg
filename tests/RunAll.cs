@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Godot;
@@ -7,6 +8,7 @@ using ShiftingArena.Autoload;
 using ShiftingArena.Combat;
 using ShiftingArena.Enemies;
 using ShiftingArena.Encounters;
+using ShiftingArena.Presentation;
 using ShiftingArena.Run;
 using ShiftingArena.Ui;
 using ShiftingArena.Utilities;
@@ -29,6 +31,7 @@ public partial class RunAll : Node
             VerifyStickDeadzone();
             VerifyGroundPlaneAim();
             VerifyRollInvulnerabilityBoundaries();
+            VerifyVisualRuntimeMath();
             VerifyRunDecisionPriority();
             VerifyFailureMessages();
             await VerifyDeviceSwitching();
@@ -50,6 +53,7 @@ public partial class RunAll : Node
             await VerifyMutationSelectionUiKeyboardNavigation();
             await VerifyTitleToResultsVictoryLoop();
             await VerifyPlayerDefeatDuringMiniBoss();
+            await VerifyVisualStateDriver();
             await VerifyPresentationStructure();
             GD.Print("T7_TESTS_PASS");
             GD.Print("T8_TESTS_PASS");
@@ -113,6 +117,37 @@ public partial class RunAll : Node
             "Roll was not invulnerable at the closing boundary.");
         Require(!PlayerController.IsRollInvulnerableAt(0.301f),
             "Roll remained invulnerable after the documented window.");
+    }
+
+    private static void VerifyVisualRuntimeMath()
+    {
+        var lockedAttackFacing = PlayerController.ResolveFacingDirectionForState(
+            PlayerController.PlayerState.AttackActive,
+            Vector3.Left,
+            Vector3.Right,
+            Vector3.Back);
+        Require(lockedAttackFacing.IsEqualApprox(Vector3.Right),
+            "Player attack facing followed live aim instead of the locked attack direction.");
+        Require(
+            PlayerController.ResolveFacingDirectionForState(
+                PlayerController.PlayerState.Move,
+                Vector3.Left,
+                Vector3.Right,
+                Vector3.Back).IsEqualApprox(Vector3.Left),
+            "Player move facing did not follow live aim.");
+
+        Require(
+            VisualStateDriver.CalculateDirectionalBlend(Vector3.Forward, Vector3.Forward)
+                .IsEqualApprox(new Vector2(0.0f, 1.0f)),
+            "Forward locomotion did not map to the forward blend axis.");
+        Require(
+            VisualStateDriver.CalculateDirectionalBlend(Vector3.Right, Vector3.Forward)
+                .IsEqualApprox(Vector2.Right),
+            "Strafe locomotion did not map to the right blend axis.");
+        Require(
+            EnemyBase.ResolvePlanarFacingDirection(new Vector3(3.0f, 9.0f, 4.0f))
+                .IsEqualApprox(new Vector3(0.6f, 0.0f, 0.8f)),
+            "Enemy facing direction retained vertical tilt or was not normalized.");
     }
 
     private async Task VerifyDeviceSwitching()
@@ -299,9 +334,13 @@ public partial class RunAll : Node
         var transitionsAfterDefeat = controller.TransitionCount;
         controller.RequestPlayerDefeated();
         controller.ResolvePendingForFrame(terminalFrame + 2);
+        Require(controller.TransitionCount == transitionsAfterDefeat &&
+            controller.CurrentPhase == RunPhase.Defeat,
+            "Terminal state skipped the death-animation hold window.");
+        controller.ResolvePendingForFrame(terminalFrame + RunController.TerminalHoldPhysicsFrames + 2);
         Require(controller.TransitionCount == transitionsAfterDefeat + 1 &&
             controller.CurrentPhase == RunPhase.Results,
-            "Terminal state did not advance exactly once to Results.");
+            "Terminal state did not advance exactly once after the hold window.");
 
         controller.QueueFree();
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -447,6 +486,12 @@ public partial class RunAll : Node
         controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
         Require(controller.CurrentPhase == RunPhase.Defeat,
             "Player death did not enter Defeat.");
+        for (var frame = 0; frame < 10; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(controller.CurrentPhase == RunPhase.Defeat,
+            "Player death did not preserve a visible death-animation hold.");
 
         main.QueueFree();
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -495,10 +540,15 @@ public partial class RunAll : Node
         {
             enemy.Health.ApplyDamage(999.0f);
         }
+        var deathHeldEnemy = secondWave[0];
+        Require(encounter.LivingEnemyCount == 0,
+            "Enemy slot resolution did not fire in the fatal-damage frame.");
         for (var frame = 0; frame < 4; frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
         }
+        Require(GodotObject.IsInstanceValid(deathHeldEnemy),
+            "Enemy visual node was removed before the death-animation hold elapsed.");
         Require(controller.CurrentPhase == RunPhase.Mutation1,
             "Three terminal ACT I slots did not advance to mutation selection.");
 
@@ -628,6 +678,10 @@ public partial class RunAll : Node
         }
 
         Require(player.WhirlSecondPassCount == 1, "Whirling Blade did not fire exactly one second pass.");
+        Require(
+            main.GetNode<VisualStateDriver>("Player/VisualStateDriver").LastOneShotClip ==
+                "whirl_second_hit",
+            "Whirling Blade did not trigger its additive visual one-shot.");
         Require(Mathf.IsEqualApprox(dummyHealth.CurrentHealth, dummyHealth.MaxHealth - 32.0f),
             "Whirling Blade's total damage across both passes did not match the base + 0.6x contract.");
 
@@ -671,6 +725,10 @@ public partial class RunAll : Node
         await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
 
         Require(player.BeginAttackForDirection(Vector3.Right), "Piercing attack could not start.");
+        Require(
+            main.GetNode<VisualStateDriver>("Player/VisualStateDriver").CurrentClip ==
+                "attack_piercing",
+            "Piercing did not select its authored narrow-thrust animation.");
         for (var frame = 0; frame < 34; frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
@@ -714,6 +772,10 @@ public partial class RunAll : Node
         }
 
         Require(player.AftershockTriggerCount == 1, "Aftershock did not fire exactly once on a completed roll.");
+        Require(
+            main.GetNode<VisualStateDriver>("Player/VisualStateDriver").LastOneShotClip ==
+                "aftershock_burst",
+            "Aftershock did not trigger its additive visual one-shot.");
         Require(Mathf.IsEqualApprox(dummyHealth.CurrentHealth, dummyHealth.MaxHealth - 14.0f),
             "Aftershock's damage did not match the 0.7x design contract.");
 
@@ -933,7 +995,7 @@ public partial class RunAll : Node
         }
         Require(reachedVictory, "Boss defeat did not resolve to Victory.");
 
-        for (var frame = 0; frame < 10; frame++)
+        for (var frame = 0; frame < 45; frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
             if (controller.CurrentPhase == RunPhase.Results)
@@ -993,9 +1055,13 @@ public partial class RunAll : Node
         controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
         Require(controller.CurrentPhase == RunPhase.Defeat, "Player death during the mini boss did not resolve to Defeat.");
 
-        for (var frame = 0; frame < 10; frame++)
+        for (var frame = 0; frame < 45; frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            if (controller.CurrentPhase == RunPhase.Results)
+            {
+                break;
+            }
         }
         Require(controller.CurrentPhase == RunPhase.Results, "Defeat did not advance to Results.");
 
@@ -1004,13 +1070,211 @@ public partial class RunAll : Node
         Require(!GetTree().Paused, "Mini boss defeat fixture cleanup left the tree paused.");
     }
 
+    private async Task VerifyVisualStateDriver()
+    {
+        var fixture = new Node3D();
+        var visualRoot = new Node3D { Name = "VisualRoot" };
+        var driver = new VisualStateDriver { Name = "VisualStateDriver" };
+        fixture.AddChild(visualRoot);
+        fixture.AddChild(driver);
+        AddChild(fixture);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+        driver.SetState("move", true);
+        Require(driver.CurrentClip == "move" && driver.CurrentClipLoops,
+            "VisualStateDriver did not retain the authoritative base state.");
+        driver.SetDirectionalMovement(Vector3.Left, Vector3.Forward, 0.5f);
+        Require(Mathf.IsEqualApprox(driver.NormalizedMoveSpeed, 0.5f) &&
+            driver.MoveBlend.IsEqualApprox(Vector2.Left),
+            "VisualStateDriver did not retain directional locomotion parameters.");
+        driver.PlayOneShot("aftershock_burst");
+        Require(driver.LastOneShotClip == "aftershock_burst" && driver.OneShotCount == 1,
+            "VisualStateDriver did not fire an additive one-shot.");
+
+        driver.SetState("hurt", false);
+        Require(Mathf.IsEqualApprox(driver.HitFlashStrength, 1.0f),
+            "Hurt state did not begin the shared hit-reaction flash.");
+        driver.SetState("move", true);
+        driver.PlayHitReaction();
+        Require(driver.HitReactionCount == 1 && driver.CurrentClip == "move",
+            "Hit reaction did not fire independently of the authoritative base state.");
+        await ToSignal(GetTree().CreateTimer(0.2), SceneTreeTimer.SignalName.Timeout);
+        Require(driver.HitFlashStrength < 0.1f,
+            "Hit-reaction flash did not decay without changing gameplay timing.");
+
+        fixture.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
     private async Task VerifyPresentationStructure()
     {
         var main = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
         AddChild(main);
         await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
 
-        var presentation = main.GetNode<ShiftingArena.Presentation.PresentationDirector>("PresentationDirector");
+        var presentation = main.GetNode<PresentationDirector>("PresentationDirector");
+        var player = main.GetNode<PlayerController>("Player");
+        var playerVisualState = main.GetNode<VisualStateDriver>("Player/VisualStateDriver");
+        var playerModel = main.GetNode<Node3D>("Player/VisualRoot/G1Proxy");
+        var playerSkeleton =
+            main.GetNode<Skeleton3D>("Player/VisualRoot/G1Proxy/PlayerRig/Skeleton3D");
+        var playerAnimationTree =
+            main.GetNode<PlayerAnimationTree>("Player/VisualRoot/AnimationTree");
+        Require(playerModel.Scale.IsEqualApprox(Vector3.One),
+            "G1 player model was not imported at unit scale.");
+        Require(playerAnimationTree.ContractReady,
+            $"G1 player animation contract was incomplete: " +
+            $"{string.Join(", ", playerAnimationTree.MissingClips)}.");
+        Require(playerSkeleton.GetBoneCount() <= 64,
+            $"G1 player exceeded the 64-bone budget ({playerSkeleton.GetBoneCount()}).");
+        foreach (var requiredBone in new[]
+                 {
+                     "Root",
+                     "Body",
+                     "Core",
+                     "WeaponArm",
+                     "WeaponTip",
+                     "WhirlingTip",
+                     "Restraint",
+                     "MutationWhirl",
+                     "MutationPierce",
+                     "AftershockEmitter",
+                 })
+        {
+            Require(playerSkeleton.FindBone(requiredBone) >= 0,
+                $"G1 player skeleton was missing required bone {requiredBone}.");
+        }
+
+        foreach (var (socketPath, boneName) in new[]
+                 {
+                     ("Player/VisualRoot/FXCoreSocket", "Core"),
+                     ("Player/VisualRoot/WeaponTipSocket", "WeaponTip"),
+                     ("Player/VisualRoot/WhirlingTipSocket", "WhirlingTip"),
+                     ("Player/VisualRoot/RestraintSocket", "Restraint"),
+                 })
+        {
+            var socket = main.GetNode<BoneAttachment3D>(socketPath);
+            Require(socket.UseExternalSkeleton && socket.BoneName == boneName,
+                $"{socket.Name} was not bound to the stable {boneName} bone contract.");
+        }
+
+        var playerMeshes = DescendantsOfType<MeshInstance3D>(playerModel).ToArray();
+        var triangleCount = playerMeshes.Sum(
+            meshInstance => meshInstance.Mesh?.GetFaces().Length / 3 ?? 0);
+        Require(triangleCount <= 25_000,
+            $"G1 player exceeded the 25k triangle budget ({triangleCount}).");
+        var materialIds = new HashSet<ulong>();
+        foreach (var meshInstance in playerMeshes)
+        {
+            if (meshInstance.Mesh is null)
+            {
+                continue;
+            }
+            for (var surface = 0; surface < meshInstance.Mesh.GetSurfaceCount(); surface++)
+            {
+                var material = meshInstance.Mesh.SurfaceGetMaterial(surface);
+                if (material is not null)
+                {
+                    materialIds.Add(material.GetInstanceId());
+                }
+            }
+        }
+        Require(materialIds.Count <= 2,
+            $"G1 player exceeded the two-material budget ({materialIds.Count}).");
+        var playerMaterialFamilies = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var material in playerMeshes
+                     .Where(mesh => mesh.Mesh is not null)
+                     .SelectMany(mesh => Enumerable.Range(0, mesh.Mesh!.GetSurfaceCount())
+                         .Select(surface => mesh.Mesh.SurfaceGetMaterial(surface)))
+                     .Where(material => material is not null))
+        {
+            playerMaterialFamilies.Add(material!.ResourceName);
+        }
+
+        foreach (var (partPath, boneName, authoredAnchor) in new[]
+                 {
+                     (
+                         "Player/VisualRoot/MutationParts/WhirlingBlade",
+                         "MutationWhirl",
+                         "SecondaryCeramicBlade"
+                     ),
+                     (
+                         "Player/VisualRoot/MutationParts/Aftershock",
+                         "AftershockEmitter",
+                         "EmitterSpine"
+                     ),
+                     (
+                         "Player/VisualRoot/MutationParts/PiercingThrust",
+                         "MutationPierce",
+                         "NeedleCeramic"
+                     ),
+                 })
+        {
+            var part = main.GetNode<BoneAttachment3D>(partPath);
+            Require(part.UseExternalSkeleton && part.BoneName == boneName,
+                $"{part.Name} was not attached to its authored mutation bone {boneName}.");
+            var partMeshes = DescendantsOfType<MeshInstance3D>(part).ToArray();
+            var partTriangleCount = partMeshes.Sum(
+                meshInstance => meshInstance.Mesh?.GetFaces().Length / 3 ?? 0);
+            Require(partTriangleCount > 0,
+                $"{part.Name} remained an empty mutation placeholder.");
+            Require(triangleCount + partTriangleCount <= 25_000,
+                $"{part.Name} exceeded the 25k active-form player budget " +
+                $"({triangleCount + partTriangleCount}).");
+            Require(part.FindChild(authoredAnchor, true, false) is MeshInstance3D,
+                $"{part.Name} was missing authored anchor geometry {authoredAnchor}.");
+            foreach (var partMesh in partMeshes)
+            {
+                if (partMesh.Mesh is null)
+                {
+                    continue;
+                }
+                Require(partMesh.Mesh.GetSurfaceCount() <= 1,
+                    $"{part.Name} introduced more than one material slot on a mutation mesh.");
+                for (var surface = 0; surface < partMesh.Mesh.GetSurfaceCount(); surface++)
+                {
+                    var material = partMesh.Mesh.SurfaceGetMaterial(surface);
+                    if (material is not null)
+                    {
+                        playerMaterialFamilies.Add(material.ResourceName);
+                    }
+                }
+            }
+        }
+        Require(
+            playerMaterialFamilies.SetEquals(
+                ["MAT_PlayerBodyAtlas", "MAT_PlayerCore"]),
+            $"G4 player mutation forms drifted from the two approved material families " +
+            $"({string.Join(", ", playerMaterialFamilies)}).");
+        Require(playerModel.FindChild("CoreBeacon", true, false) is MeshInstance3D,
+            "G1 player was missing the top-readable cyan CoreBeacon anchor.");
+        Require(playerVisualState.CurrentClip == "idle",
+            "Player visual state bridge did not initialize.");
+        player.SetMutation(MutationId.Aftershock);
+        Require(main.GetNode<Node3D>("Player/VisualRoot/MutationParts/Aftershock").Visible &&
+            !main.GetNode<Node3D>("Player/VisualRoot/MutationParts/WhirlingBlade").Visible &&
+            !main.GetNode<Node3D>("Player/VisualRoot/MutationParts/PiercingThrust").Visible,
+            "Mutation selection did not switch the authored visual branch exclusively.");
+        player.SetMutation(MutationId.WhirlingBlade);
+        Require(main.GetNode<Node3D>("Player/VisualRoot/MutationParts/WhirlingBlade").Visible &&
+            !main.GetNode<Node3D>("Player/VisualRoot/MutationParts/Aftershock").Visible &&
+            !main.GetNode<Node3D>("Player/VisualRoot/MutationParts/PiercingThrust").Visible,
+            "Whirling Blade did not exclusively reveal its authored geometry.");
+        Require(playerModel.FindChild("CeramicBlade", true, false) is Node3D
+            {
+                Visible: true,
+            },
+            "Whirling Blade incorrectly removed the persistent primary blade.");
+        player.SetMutation(MutationId.Piercing);
+        Require(main.GetNode<Node3D>("Player/VisualRoot/MutationParts/PiercingThrust").Visible &&
+            !main.GetNode<Node3D>("Player/VisualRoot/MutationParts/WhirlingBlade").Visible &&
+            !main.GetNode<Node3D>("Player/VisualRoot/MutationParts/Aftershock").Visible,
+            "Piercing did not exclusively reveal its authored geometry.");
+        Require(playerModel.FindChild("CeramicBlade", true, false) is Node3D
+            {
+                Visible: false,
+            },
+            "Piercing did not replace the wide base blade silhouette.");
         Require(!main.GetNode<Control>("HUD/DebugPanel").Visible, "Debug HUD remained visible in the presentation build.");
         Require(main.GetNode<Control>("HUD/ContextHUD").Visible, "Mutation/input context HUD was missing.");
         Require(main.GetNode<Node3D>("ArenaBoundary").GetChildCount() == 4, "Arena boundary did not have four readable edges.");
@@ -1034,6 +1298,258 @@ public partial class RunAll : Node
 
         var controller = main.GetNode<RunController>("RunController");
         main.GetNode<EncounterController>("EncounterController").ProcessMode = ProcessModeEnum.Disabled;
+
+        var shooter = GD.Load<PackedScene>("res://scenes/enemies/ShooterEnemy.tscn")
+            .Instantiate<ShooterEnemy>();
+        main.GetNode<Node3D>("EnemyContainer").AddChild(shooter);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var shooterModel = shooter.GetNode<Node3D>("VisualRoot/G2Proxy");
+        var shooterSkeleton =
+            shooter.GetNode<Skeleton3D>("VisualRoot/G2Proxy/ShooterRig/Skeleton3D");
+        var shooterAnimationTree =
+            shooter.GetNode<ShooterAnimationTree>("VisualRoot/AnimationTree");
+        var shooterVisualState = shooter.GetNode<VisualStateDriver>("VisualStateDriver");
+        Require(shooterModel.Scale.IsEqualApprox(Vector3.One),
+            "G2 shooter model was not imported at unit scale.");
+        Require(shooterAnimationTree.ContractReady,
+            $"G2 shooter animation contract was incomplete: " +
+            $"{string.Join(", ", shooterAnimationTree.MissingClips)}.");
+        var shooterBaseClip = shooterVisualState.CurrentClip;
+        Require(shooter.Health.ApplyDamage(1.0f) &&
+            shooterVisualState.HitReactionCount == 1 &&
+            shooterVisualState.CurrentClip == shooterBaseClip &&
+            shooterAnimationTree.Get("parameters/hit_reaction/request").AsInt32() == 1,
+            "G2 shooter damage did not layer hurt feedback over its authoritative AI state.");
+        Require(shooterSkeleton.GetBoneCount() <= 56,
+            $"G2 shooter exceeded the 56-bone budget ({shooterSkeleton.GetBoneCount()}).");
+        foreach (var requiredBone in new[]
+                 {
+                     "Root",
+                     "Body",
+                     "Core",
+                     "WeaponArm",
+                     "WeaponTip",
+                     "Restraint",
+                 })
+        {
+            Require(shooterSkeleton.FindBone(requiredBone) >= 0,
+                $"G2 shooter skeleton was missing required bone {requiredBone}.");
+        }
+
+        foreach (var (socketPath, boneName) in new[]
+                 {
+                     ("VisualRoot/FXCoreSocket", "Core"),
+                     ("VisualRoot/WeaponTipSocket", "WeaponTip"),
+                     ("VisualRoot/RestraintSocket", "Restraint"),
+                 })
+        {
+            var socket = shooter.GetNode<BoneAttachment3D>(socketPath);
+            Require(socket.UseExternalSkeleton && socket.BoneName == boneName,
+                $"Shooter {socket.Name} was not bound to the stable {boneName} contract.");
+        }
+
+        var shooterMeshes = DescendantsOfType<MeshInstance3D>(shooterModel).ToArray();
+        var shooterTriangleCount = shooterMeshes.Sum(
+            meshInstance => meshInstance.Mesh?.GetFaces().Length / 3 ?? 0);
+        Require(shooterTriangleCount <= 18_000,
+            $"G2 shooter exceeded the 18k triangle budget ({shooterTriangleCount}).");
+        var shooterMaterialIds = new HashSet<ulong>();
+        foreach (var meshInstance in shooterMeshes)
+        {
+            if (meshInstance.Mesh is null)
+            {
+                continue;
+            }
+            for (var surface = 0; surface < meshInstance.Mesh.GetSurfaceCount(); surface++)
+            {
+                var material = meshInstance.Mesh.SurfaceGetMaterial(surface);
+                if (material is not null)
+                {
+                    shooterMaterialIds.Add(material.GetInstanceId());
+                }
+            }
+        }
+        Require(shooterMaterialIds.Count <= 2,
+            $"G2 shooter exceeded the two-material budget ({shooterMaterialIds.Count}).");
+
+        var weaponTipSocket = shooter.GetNode<BoneAttachment3D>("VisualRoot/WeaponTipSocket");
+        Require(shooter.ResolveProjectileOriginForTest().IsEqualApprox(weaponTipSocket.GlobalPosition),
+            "Shooter projectile origin ignored the rigged WeaponTipSocket.");
+        Require(shooter.MissingWeaponTipFallbackCount == 0,
+            "Shooter used its graybox projectile fallback despite having a G2 socket.");
+        weaponTipSocket.Name = "DetachedWeaponTipSocket";
+        var fallbackOrigin = shooter.ResolveProjectileOriginForTest();
+        Require(fallbackOrigin.IsEqualApprox(shooter.GlobalPosition + Vector3.Up * 0.2f) &&
+            shooter.MissingWeaponTipFallbackCount == 1,
+            "Missing WeaponTipSocket did not use and report the graybox fallback.");
+        shooter.ResolveProjectileOriginForTest();
+        Require(shooter.MissingWeaponTipFallbackCount == 1,
+            "Missing WeaponTipSocket warning was emitted more than once per enemy.");
+        weaponTipSocket.Name = "WeaponTipSocket";
+        shooter.FaceDirectionForTest(Vector3.Right);
+        var shooterForward =
+            shooter.GetNode<Node3D>("VisualRoot").GlobalBasis * Vector3.Forward;
+        Require(shooterForward.Normalized().IsEqualApprox(Vector3.Right),
+            "Enemy visual root did not rotate toward its target direction.");
+        shooter.QueueFree();
+
+        var chaser = GD.Load<PackedScene>("res://scenes/enemies/ChaserEnemy.tscn")
+            .Instantiate<ChaserEnemy>();
+        main.GetNode<Node3D>("EnemyContainer").AddChild(chaser);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var chaserModel = chaser.GetNode<Node3D>("VisualRoot/G3Proxy");
+        var chaserSkeleton =
+            chaser.GetNode<Skeleton3D>("VisualRoot/G3Proxy/ChaserRig/Skeleton3D");
+        var chaserAnimationTree =
+            chaser.GetNode<ChaserAnimationTree>("VisualRoot/AnimationTree");
+        var chaserVisualState = chaser.GetNode<VisualStateDriver>("VisualStateDriver");
+        Require(chaserModel.Scale.IsEqualApprox(Vector3.One),
+            "G3 chaser model was not imported at unit scale.");
+        Require(chaserAnimationTree.ContractReady,
+            $"G3 chaser animation contract was incomplete: " +
+            $"{string.Join(", ", chaserAnimationTree.MissingClips)}.");
+        var chaserBaseClip = chaserVisualState.CurrentClip;
+        Require(chaser.Health.ApplyDamage(1.0f) &&
+            chaserVisualState.HitReactionCount == 1 &&
+            chaserVisualState.CurrentClip == chaserBaseClip &&
+            chaserAnimationTree.Get("parameters/hit_reaction/request").AsInt32() == 1,
+            "G3 chaser damage did not layer hurt feedback over its authoritative AI state.");
+        Require(chaserSkeleton.GetBoneCount() <= 56,
+            $"G3 chaser exceeded the 56-bone budget ({chaserSkeleton.GetBoneCount()}).");
+        foreach (var requiredBone in new[]
+                 {
+                     "Root",
+                     "Body",
+                     "Core",
+                     "WeaponArm",
+                     "WeaponTip",
+                     "Restraint",
+                 })
+        {
+            Require(chaserSkeleton.FindBone(requiredBone) >= 0,
+                $"G3 chaser skeleton was missing required bone {requiredBone}.");
+        }
+
+        foreach (var (socketPath, boneName) in new[]
+                 {
+                     ("VisualRoot/FXCoreSocket", "Core"),
+                     ("VisualRoot/WeaponTipSocket", "WeaponTip"),
+                     ("VisualRoot/RestraintSocket", "Restraint"),
+                 })
+        {
+            var socket = chaser.GetNode<BoneAttachment3D>(socketPath);
+            Require(socket.UseExternalSkeleton && socket.BoneName == boneName,
+                $"Chaser {socket.Name} was not bound to the stable {boneName} contract.");
+        }
+
+        var chaserMeshes = DescendantsOfType<MeshInstance3D>(chaserModel).ToArray();
+        var chaserTriangleCount = chaserMeshes.Sum(
+            meshInstance => meshInstance.Mesh?.GetFaces().Length / 3 ?? 0);
+        Require(chaserTriangleCount <= 18_000,
+            $"G3 chaser exceeded the 18k triangle budget ({chaserTriangleCount}).");
+        var chaserMaterialIds = new HashSet<ulong>();
+        foreach (var meshInstance in chaserMeshes)
+        {
+            if (meshInstance.Mesh is null)
+            {
+                continue;
+            }
+            for (var surface = 0; surface < meshInstance.Mesh.GetSurfaceCount(); surface++)
+            {
+                var material = meshInstance.Mesh.SurfaceGetMaterial(surface);
+                if (material is not null)
+                {
+                    chaserMaterialIds.Add(material.GetInstanceId());
+                }
+            }
+        }
+        Require(chaserMaterialIds.Count <= 2,
+            $"G3 chaser exceeded the two-material budget ({chaserMaterialIds.Count}).");
+        Require(chaserModel.FindChild("CoreBeacon", true, false) is MeshInstance3D,
+            "G3 chaser was missing the top-readable red CoreBeacon anchor.");
+        chaser.QueueFree();
+
+        var boss = GD.Load<PackedScene>("res://scenes/enemies/MiniBoss.tscn")
+            .Instantiate<MiniBoss>();
+        main.GetNode<Node3D>("EnemyContainer").AddChild(boss);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var bossModel = boss.GetNode<Node3D>("VisualRoot/G4Proxy");
+        var bossSkeleton =
+            boss.GetNode<Skeleton3D>("VisualRoot/G4Proxy/BossRig/Skeleton3D");
+        var bossAnimationTree =
+            boss.GetNode<BossAnimationTree>("VisualRoot/AnimationTree");
+        var bossVisualState = boss.GetNode<VisualStateDriver>("VisualStateDriver");
+        Require(bossModel.Scale.IsEqualApprox(Vector3.One),
+            "G4 boss model was not imported at unit scale.");
+        Require(bossAnimationTree.ContractReady,
+            $"G4 boss animation contract was incomplete: " +
+            $"{string.Join(", ", bossAnimationTree.MissingClips)}.");
+        var bossBaseClip = bossVisualState.CurrentClip;
+        Require(boss.Health.ApplyDamage(1.0f) &&
+            bossVisualState.HitReactionCount == 1 &&
+            bossVisualState.CurrentClip == bossBaseClip &&
+            bossAnimationTree.Get("parameters/hit_reaction/request").AsInt32() == 1,
+            "G4 boss damage did not layer hurt feedback over its authoritative AI state.");
+        Require(bossSkeleton.GetBoneCount() <= 96,
+            $"G4 boss exceeded the 96-bone budget ({bossSkeleton.GetBoneCount()}).");
+        foreach (var requiredBone in new[]
+                 {
+                     "Root",
+                     "Body",
+                     "Core",
+                     "WeaponArm",
+                     "WeaponTip",
+                     "Restraint",
+                 })
+        {
+            Require(bossSkeleton.FindBone(requiredBone) >= 0,
+                $"G4 boss skeleton was missing required bone {requiredBone}.");
+        }
+
+        foreach (var (socketPath, boneName) in new[]
+                 {
+                     ("VisualRoot/FXCoreSocket", "Core"),
+                     ("VisualRoot/WeaponTipSocket", "WeaponTip"),
+                     ("VisualRoot/RestraintSocket", "Restraint"),
+                 })
+        {
+            var socket = boss.GetNode<BoneAttachment3D>(socketPath);
+            Require(socket.UseExternalSkeleton && socket.BoneName == boneName,
+                $"Boss {socket.Name} was not bound to the stable {boneName} contract.");
+        }
+
+        var bossMeshes = DescendantsOfType<MeshInstance3D>(bossModel).ToArray();
+        var bossTriangleCount = bossMeshes.Sum(
+            meshInstance => meshInstance.Mesh?.GetFaces().Length / 3 ?? 0);
+        Require(bossTriangleCount <= 45_000,
+            $"G4 boss exceeded the 45k triangle budget ({bossTriangleCount}).");
+        var bossMaterialIds = new HashSet<ulong>();
+        foreach (var meshInstance in bossMeshes)
+        {
+            if (meshInstance.Mesh is null)
+            {
+                continue;
+            }
+            for (var surface = 0; surface < meshInstance.Mesh.GetSurfaceCount(); surface++)
+            {
+                var material = meshInstance.Mesh.SurfaceGetMaterial(surface);
+                if (material is not null)
+                {
+                    bossMaterialIds.Add(material.GetInstanceId());
+                }
+            }
+        }
+        Require(bossMaterialIds.Count <= 2,
+            $"G4 boss exceeded the two-material budget ({bossMaterialIds.Count}).");
+        Require(bossModel.FindChild("CoreBeacon", true, false) is MeshInstance3D,
+            "G4 boss was missing the top-readable multi-core beacon anchor.");
+        var bossWeaponTip = boss.GetNode<BoneAttachment3D>("VisualRoot/WeaponTipSocket");
+        Require(boss.ResolveProjectileOriginForTest().IsEqualApprox(bossWeaponTip.GlobalPosition),
+            "Boss projectile origin ignored the rigged WeaponTipSocket.");
+        Require(boss.MissingWeaponTipFallbackCount == 0,
+            "Boss used its graybox projectile fallback despite having a G4 socket.");
+        boss.QueueFree();
+
         controller.RequestStart();
         controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
         controller.RequestActCleared();
@@ -1053,6 +1569,12 @@ public partial class RunAll : Node
         Require(
             main.GetNodeOrNull<Node>("T8PerformanceSmoke") is not null,
             "The T8 performance route was not attached to the exported main scene.");
+        Require(
+            main.GetNodeOrNull<Node>("GXWeaponAlignmentSmoke") is not null,
+            "The player/chaser/boss weapon alignment harness was not attached to the exported main scene.");
+        Require(
+            main.GetNodeOrNull<Node>("G2ShooterInterfaceSmoke") is not null,
+            "The G2 shooter interface harness was not attached to the exported main scene.");
 
         main.QueueFree();
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -1064,6 +1586,21 @@ public partial class RunAll : Node
         foreach (var enemy in container.GetChildren().OfType<EnemyBase>().ToArray())
         {
             enemy.Health.ApplyDamage(9999.0f);
+        }
+    }
+
+    private static IEnumerable<T> DescendantsOfType<T>(Node parent) where T : Node
+    {
+        foreach (var child in parent.GetChildren())
+        {
+            if (child is T typedChild)
+            {
+                yield return typedChild;
+            }
+            foreach (var descendant in DescendantsOfType<T>(child))
+            {
+                yield return descendant;
+            }
         }
     }
 

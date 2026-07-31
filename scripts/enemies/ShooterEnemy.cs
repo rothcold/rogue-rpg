@@ -18,6 +18,7 @@ public partial class ShooterEnemy : EnemyBase
     private float _timer = 0.5f;
     private MeshInstance3D _telegraph = null!;
     private MeshInstance3D _aimLine = null!;
+    internal Vector3 LastProjectileSpawnPositionForTest { get; private set; }
 
     public override void _Ready()
     {
@@ -48,12 +49,19 @@ public partial class ShooterEnemy : EnemyBase
             case State.Reposition:
                 if (DistanceToPlayer() > 5.5f)
                 {
-                    Velocity = GetChaseDirection(frameSeconds) * (MoveSpeed * 0.75f);
+                    var chaseDirection = GetChaseDirection(frameSeconds);
+                    FaceDirection(chaseDirection);
+                    Velocity = chaseDirection * (MoveSpeed * 0.75f);
+                    VisualState.SetMoveSpeed(0.75f);
+                    VisualState.SetState("move", true);
                     MoveAndSlide();
                 }
                 else
                 {
                     Velocity = Vector3.Zero;
+                    FaceDirection(DirectionToPlayer());
+                    VisualState.SetMoveSpeed(0.0f);
+                    VisualState.SetState("idle", true);
                 }
                 if (_timer <= 0.0f)
                 {
@@ -72,6 +80,7 @@ public partial class ShooterEnemy : EnemyBase
 
     private void Fire()
     {
+        FaceDirection(DirectionToPlayer());
         var projectile = new EnemyProjectile();
         var shape = new CollisionShape3D
         {
@@ -79,9 +88,16 @@ public partial class ShooterEnemy : EnemyBase
         };
         projectile.AddChild(shape);
         GetParent().AddChild(projectile);
-        projectile.GlobalPosition = GlobalPosition + Vector3.Up * 0.2f;
+        projectile.GlobalPosition = ResolveProjectileOrigin();
+        LastProjectileSpawnPositionForTest = projectile.GlobalPosition;
         projectile.Initialize(DirectionToPlayer(), ProjectileSpeed, ProjectileDamage);
+        VisualState.PlayOneShot("fire");
         Presentation.PlayEnemyAttack(true, false);
+    }
+
+    internal void FireForTest()
+    {
+        Fire();
     }
 
     private void SetState(State state, float duration)
@@ -92,16 +108,19 @@ public partial class ShooterEnemy : EnemyBase
         _aimLine.Visible = state == State.Windup;
         if (state == State.Windup)
         {
+            FaceDirection(DirectionToPlayer());
             UpdateAimLine();
             Presentation.PlayEnemyWindup(true, false);
         }
-        VisualRoot.Scale = state == State.Windup
-            ? new Vector3(0.8f, 1.35f, 0.8f)
-            : Vector3.One;
+        VisualState.SetMoveSpeed(0.0f);
+        VisualState.SetState(
+            state == State.Windup ? "aim" : "idle",
+            state != State.Windup);
     }
 
     private void UpdateAimLine()
     {
+        FaceDirection(DirectionToPlayer());
         var target = Player.GlobalPosition;
         var origin = GlobalPosition;
         var direction = target - origin;
