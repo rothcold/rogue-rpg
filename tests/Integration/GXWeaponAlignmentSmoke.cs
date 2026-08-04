@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Godot;
 using ShiftingArena.Actors.Player;
 using ShiftingArena.Combat;
 using ShiftingArena.Encounters;
 using ShiftingArena.Enemies;
+using ShiftingArena.Presentation;
 using ShiftingArena.Run;
 
 namespace ShiftingArena.Tests.Integration;
@@ -18,10 +20,20 @@ public partial class GXWeaponAlignmentSmoke : Node
 {
     private const float MaximumAlignmentErrorMeters = 0.25f;
     private const float AngularToleranceDegrees = 1.0f;
+    private const float MinimumVisibleTipTravelMeters = 0.5f;
+
+    private readonly List<long> _diagnosticMethodTokens = [];
+    private readonly List<ulong> _diagnosticMethodPhysicsFrames = [];
+    private int _diagnosticPlaybackStarts;
 
     public override async void _Ready()
     {
-        if (!Array.Exists(OS.GetCmdlineUserArgs(), value => value == "--gx-alignment-smoke"))
+        var arguments = OS.GetCmdlineUserArgs();
+        var runAlignment = Array.Exists(arguments, value => value == "--gx-alignment-smoke");
+        var runAttackDiagnostic = Array.Exists(
+            arguments,
+            value => value == "--attack-action-diagnostic");
+        if (!runAlignment && !runAttackDiagnostic)
         {
             return;
         }
@@ -30,6 +42,13 @@ public partial class GXWeaponAlignmentSmoke : Node
         try
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            if (runAttackDiagnostic)
+            {
+                await RunAttackActionDiagnostic();
+                GetTree().Quit(0);
+                return;
+            }
+
             var (playerSamples, playerMaximumError, playerMinimumDirectionDot) =
                 await SamplePlayerBaseAttack();
             var (piercingSamples, piercingMaximumError, piercingMinimumDirectionDot) =
@@ -68,6 +87,384 @@ public partial class GXWeaponAlignmentSmoke : Node
             GetTree().Paused = false;
             GD.PushError($"GX_ALIGNMENT_FAIL: {exception.Message}");
             GetTree().Quit(1);
+        }
+    }
+
+    public void RecordDiagnosticMethodEvent(long authoredToken)
+    {
+        _diagnosticMethodTokens.Add(authoredToken);
+        _diagnosticMethodPhysicsFrames.Add(Engine.GetPhysicsFrames());
+    }
+
+    private async Task RunAttackActionDiagnostic()
+    {
+        var controller = GetNode<RunController>("../RunController");
+        var encounter = GetNode<EncounterController>("../EncounterController");
+        var player = GetNode<PlayerController>("../Player");
+        var animationTree = GetNode<PlayerAnimationTree>(
+            "../Player/VisualRoot/AnimationTree");
+        var weaponBase = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/WeaponBaseSocket");
+        var weaponTip = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/WeaponTipSocket");
+        var whirlingBase = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/WhirlingBaseSocket");
+        var whirlingTip = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/WhirlingTipSocket");
+
+        encounter.ProcessMode = ProcessModeEnum.Disabled;
+        animationTree.CallbackModeProcess =
+            AnimationMixer.AnimationCallbackModeProcess.Physics;
+        Require(
+            animationTree.CallbackModeProcess ==
+            AnimationMixer.AnimationCallbackModeProcess.Physics,
+            "Player AnimationTree did not accept physics callback processing.");
+
+        Require(
+            weaponBase.UseExternalSkeleton &&
+            weaponBase.BoneName == "WeaponBase",
+            "Diagnostic primary blade base did not bind to WeaponBase.");
+        Require(
+            weaponTip.UseExternalSkeleton &&
+            weaponTip.BoneName == "WeaponTip",
+            "Diagnostic primary blade tip did not bind to WeaponTip.");
+        Require(
+            whirlingBase.BoneName == "WhirlingBladeBase" &&
+            whirlingTip.BoneName == "WhirlingBladeTip" &&
+            whirlingBase.UseExternalSkeleton && whirlingTip.UseExternalSkeleton,
+            "Diagnostic Whirling blade pair did not bind to its dedicated bones.");
+
+        controller.RequestStart();
+        await WaitFor(
+            () => controller.CurrentPhase == RunPhase.ActI,
+            10,
+            "Attack diagnostic did not enter ACT I.");
+
+        var baseSlash = await SamplePrimaryTrajectory(
+            player,
+            weaponBase,
+            weaponTip,
+            MutationId.None,
+            stopAtWhirlingSecondPass: false);
+        var piercing = await SamplePrimaryTrajectory(
+            player,
+            weaponBase,
+            weaponTip,
+            MutationId.Piercing,
+            stopAtWhirlingSecondPass: false);
+        var (whirlingFirst, whirlingSecond) = await SampleWhirlingTrajectories(
+            player,
+            weaponBase,
+            weaponTip,
+            whirlingBase,
+            whirlingTip);
+
+        var piercingDefinition = Array.Find(
+            MutationCatalog.LoadOrdered(),
+            definition => definition.Id == MutationId.Piercing)
+            ?? throw new InvalidOperationException(
+                "Piercing definition was unavailable to the attack diagnostic.");
+        ValidateTrajectory("base", baseSlash, player.AttackRange);
+        ValidateTrajectory("piercing", piercing, piercingDefinition.BoxLength);
+        ValidateTrajectory("whirling_first", whirlingFirst, player.AttackRange);
+        ValidateTrajectory("whirling_second", whirlingSecond, player.AttackRange);
+
+        await VerifyMethodTrackPlaybackIdentityLimitation();
+
+        GD.Print(
+            "T1_ATTACK_DIAGNOSTIC_PASS " +
+            FormatTrajectory("base", baseSlash) + " " +
+            FormatTrajectory("piercing", piercing) + " " +
+            FormatTrajectory("whirling_first", whirlingFirst) + " " +
+            FormatTrajectory("whirling_second", whirlingSecond) + " " +
+            $"callback_mode=physics method_delivery_calls={_diagnosticMethodTokens.Count} " +
+            $"playback_starts={_diagnosticPlaybackStarts} " +
+            "boundary_source=physics_position_polling " +
+            "method_track_identity=static_token_rejected");
+
+    }
+
+    private async Task<TrajectoryMetrics> SamplePrimaryTrajectory(
+        PlayerController player,
+        Node3D bladeBase,
+        Node3D bladeTip,
+        MutationId mutation,
+        bool stopAtWhirlingSecondPass)
+    {
+        await WaitFor(
+            () => player.State == PlayerController.PlayerState.Move,
+            90,
+            $"Player did not recover before {mutation} trajectory sampling.");
+        player.SetMutation(mutation);
+        var initialWhirlingCount = player.WhirlSecondPassCount;
+        Require(
+            player.BeginAttackForDirection(Vector3.Right),
+            $"Could not begin {mutation} trajectory sampling.");
+
+        var metrics = new TrajectoryMetrics();
+        for (var frame = 0; frame < 60; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            if (stopAtWhirlingSecondPass &&
+                player.WhirlSecondPassCount > initialWhirlingCount)
+            {
+                break;
+            }
+
+            metrics.Sample(player.GlobalPosition, bladeBase.GlobalPosition, bladeTip.GlobalPosition);
+            if (!stopAtWhirlingSecondPass &&
+                metrics.SampleCount > 1 &&
+                player.State == PlayerController.PlayerState.Move)
+            {
+                break;
+            }
+        }
+
+        return metrics;
+    }
+
+    private async Task<(TrajectoryMetrics First, TrajectoryMetrics Second)>
+        SampleWhirlingTrajectories(
+            PlayerController player,
+            Node3D primaryBladeBase,
+            Node3D primaryBladeTip,
+            Node3D secondaryBladeBase,
+            Node3D secondaryBladeTip)
+    {
+        await WaitFor(
+            () => player.State == PlayerController.PlayerState.Move,
+            90,
+            "Player did not recover before Whirling trajectory sampling.");
+        player.SetMutation(MutationId.WhirlingBlade);
+        var whirlingAttachment = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/MutationParts/WhirlingBlade");
+        var secondaryBlade = whirlingAttachment.FindChild(
+            "SecondaryCeramicBlade",
+            true,
+            false) as MeshInstance3D;
+        Require(secondaryBlade?.Mesh is not null,
+            "Whirling diagnostic could not resolve SecondaryCeramicBlade geometry.");
+
+        var initialWhirlingCount = player.WhirlSecondPassCount;
+        Require(player.BeginAttackForDirection(Vector3.Right),
+            "Could not begin Whirling trajectory sampling.");
+
+        var first = new TrajectoryMetrics();
+        for (var frame = 0; frame < 90; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            if (player.WhirlSecondPassCount > initialWhirlingCount)
+            {
+                break;
+            }
+            first.Sample(
+                player.GlobalPosition,
+                primaryBladeBase.GlobalPosition,
+                primaryBladeTip.GlobalPosition);
+        }
+        Require(player.WhirlSecondPassCount > initialWhirlingCount,
+            "Whirling second pass did not start during trajectory sampling.");
+
+        var second = new TrajectoryMetrics();
+        var maximumVisibleTipError = 0.0f;
+        var maximumErrorBladeBase = Vector3.Zero;
+        var maximumErrorSocketTip = Vector3.Zero;
+        var maximumErrorVisibleTip = Vector3.Zero;
+        for (var frame = 0; frame < 30; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            secondaryBladeBase.ForceUpdateTransform();
+            secondaryBladeTip.ForceUpdateTransform();
+            var visibleTipPosition = ResolveFarthestAabbEndpoint(
+                secondaryBlade!,
+                secondaryBladeBase.GlobalPosition);
+            var visibleTipError =
+                secondaryBladeTip.GlobalPosition.DistanceTo(visibleTipPosition);
+            if (visibleTipError > maximumVisibleTipError)
+            {
+                maximumVisibleTipError = visibleTipError;
+                maximumErrorBladeBase = secondaryBladeBase.GlobalPosition;
+                maximumErrorSocketTip = secondaryBladeTip.GlobalPosition;
+                maximumErrorVisibleTip = visibleTipPosition;
+            }
+            second.Sample(
+                player.GlobalPosition,
+                secondaryBladeBase.GlobalPosition,
+                secondaryBladeTip.GlobalPosition);
+        }
+        Require(
+            maximumVisibleTipError <= MaximumAlignmentErrorMeters,
+            $"WhirlingTipSocket missed the visible secondary blade endpoint " +
+            $"(maximum_error={maximumVisibleTipError:0.###} m, " +
+            $"blade_base={maximumErrorBladeBase}, " +
+            $"socket_tip={maximumErrorSocketTip}, " +
+            $"visible_tip={maximumErrorVisibleTip}, " +
+            $"required_error<={MaximumAlignmentErrorMeters:0.###} m).");
+
+        return (first, second);
+    }
+
+    private async Task VerifyMethodTrackPlaybackIdentityLimitation()
+    {
+        const long authoredToken = 101;
+        var probe = new AnimationPlayer
+        {
+            Name = "AttackMethodTrackProbe",
+            RootNode = new NodePath(".."),
+            CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Physics,
+            CallbackModeMethod = AnimationMixer.AnimationCallbackModeMethod.Immediate,
+        };
+        AddChild(probe);
+        probe.AnimationStarted += _ => _diagnosticPlaybackStarts++;
+
+        var animation = new Animation
+        {
+            Length = 0.08f,
+            LoopMode = Animation.LoopModeEnum.None,
+        };
+        var methodTrack = animation.AddTrack(Animation.TrackType.Method);
+        animation.TrackSetPath(methodTrack, new NodePath("."));
+        animation.TrackInsertKey(
+            methodTrack,
+            0.04f,
+            new Godot.Collections.Dictionary
+            {
+                ["method"] = new StringName(nameof(RecordDiagnosticMethodEvent)),
+                ["args"] = new Godot.Collections.Array { authoredToken },
+            });
+        var library = new AnimationLibrary();
+        library.AddAnimation("identity_probe", animation);
+        probe.AddAnimationLibrary(string.Empty, library);
+
+        probe.Play("identity_probe");
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        probe.Stop();
+        probe.Play("identity_probe");
+        await WaitFor(
+            () => _diagnosticMethodTokens.Count == 1,
+            10,
+            "Physics method track did not deliver after interrupted replay.");
+        probe.Stop();
+        probe.Play("identity_probe");
+        await WaitFor(
+            () => _diagnosticMethodTokens.Count == 2,
+            10,
+            "Physics method track did not deliver after same-clip replay.");
+
+        Require(_diagnosticPlaybackStarts == 3,
+            "AnimationStarted did not report every probe playback.");
+        Require(
+            _diagnosticMethodTokens.Count == 2 &&
+            _diagnosticMethodTokens[0] == authoredToken &&
+            _diagnosticMethodTokens[1] == authoredToken,
+            "Method-track parameters were not static across playbacks as expected.");
+        Require(
+            _diagnosticMethodPhysicsFrames[0] > 0 &&
+            _diagnosticMethodPhysicsFrames[1] >= _diagnosticMethodPhysicsFrames[0],
+            "Method-track callbacks were not observed on physics frames.");
+
+        probe.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+    }
+
+    private static Vector3 ResolveFarthestAabbEndpoint(
+        MeshInstance3D mesh,
+        Vector3 basePosition)
+    {
+        var aabb = mesh.GetAabb();
+        var center = aabb.GetCenter();
+        var size = aabb.Size;
+        var halfLength = Mathf.Max(size.X, Mathf.Max(size.Y, size.Z)) * 0.5f;
+        Vector3 axis;
+        if (size.X >= size.Y && size.X >= size.Z)
+        {
+            axis = Vector3.Right;
+        }
+        else if (size.Y >= size.Z)
+        {
+            axis = Vector3.Up;
+        }
+        else
+        {
+            axis = Vector3.Back;
+        }
+
+        var first = mesh.ToGlobal(center - (axis * halfLength));
+        var second = mesh.ToGlobal(center + (axis * halfLength));
+        return first.DistanceSquaredTo(basePosition) >= second.DistanceSquaredTo(basePosition)
+            ? first
+            : second;
+    }
+
+    private static void ValidateTrajectory(
+        string label,
+        TrajectoryMetrics metrics,
+        float expectedReach)
+    {
+        Require(metrics.SampleCount >= 5,
+            $"{label} trajectory produced too few samples ({metrics.SampleCount}).");
+        Require(metrics.MaximumPlanarReach >= expectedReach - MaximumAlignmentErrorMeters,
+            $"{label} visible reach was short " +
+            $"({metrics.MaximumPlanarReach:0.###} m < " +
+            $"{expectedReach - MaximumAlignmentErrorMeters:0.###} m).");
+        Require(metrics.CumulativeTipTravel >= MinimumVisibleTipTravelMeters,
+            $"{label} trajectory was effectively static " +
+            $"({metrics.CumulativeTipTravel:0.###} m < " +
+            $"{MinimumVisibleTipTravelMeters:0.###} m).");
+    }
+
+    private static string FormatTrajectory(string label, TrajectoryMetrics metrics)
+    {
+        return $"{label}_samples={metrics.SampleCount} " +
+            $"{label}_reach_m={metrics.MaximumPlanarReach:0.###} " +
+            $"{label}_tip_travel_m={metrics.CumulativeTipTravel:0.###} " +
+            $"{label}_arc_deg={metrics.MaximumPlanarArcDegrees:0.###} " +
+            $"{label}_blade_length_m={metrics.MaximumBladeLength:0.###}";
+    }
+
+    private sealed class TrajectoryMetrics
+    {
+        private readonly List<Vector3> _planarDirections = [];
+        private Vector3 _previousTip;
+        private bool _hasPreviousTip;
+
+        public int SampleCount { get; private set; }
+        public float MaximumPlanarReach { get; private set; }
+        public float CumulativeTipTravel { get; private set; }
+        public float MaximumPlanarArcDegrees { get; private set; }
+        public float MaximumBladeLength { get; private set; }
+
+        public void Sample(Vector3 origin, Vector3 bladeBase, Vector3 bladeTip)
+        {
+            SampleCount++;
+            var planarOffset = bladeTip - origin;
+            planarOffset.Y = 0.0f;
+            MaximumPlanarReach = Mathf.Max(MaximumPlanarReach, planarOffset.Length());
+            MaximumBladeLength = Mathf.Max(
+                MaximumBladeLength,
+                bladeBase.DistanceTo(bladeTip));
+
+            if (_hasPreviousTip)
+            {
+                CumulativeTipTravel += _previousTip.DistanceTo(bladeTip);
+            }
+            _previousTip = bladeTip;
+            _hasPreviousTip = true;
+
+            if (planarOffset.LengthSquared() <= 0.0001f)
+            {
+                return;
+            }
+            var direction = planarOffset.Normalized();
+            foreach (var previousDirection in _planarDirections)
+            {
+                var angle = Mathf.RadToDeg(Mathf.Acos(Mathf.Clamp(
+                    previousDirection.Dot(direction),
+                    -1.0f,
+                    1.0f)));
+                MaximumPlanarArcDegrees = Mathf.Max(MaximumPlanarArcDegrees, angle);
+            }
+            _planarDirections.Add(direction);
         }
     }
 
@@ -187,39 +584,49 @@ public partial class GXWeaponAlignmentSmoke : Node
         SamplePlayerWhirlingSecondPass()
     {
         var player = GetNode<PlayerController>("../Player");
+        var weaponBase = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/WhirlingBaseSocket");
         var weaponTip = GetNode<BoneAttachment3D>(
             "../Player/VisualRoot/WhirlingTipSocket");
+        var secondaryBlade = GetNode<BoneAttachment3D>(
+            "../Player/VisualRoot/MutationParts/WhirlingBlade").FindChild(
+                "SecondaryCeramicBlade",
+                true,
+                false) as MeshInstance3D;
         var hitbox = player.GetNode<Hitbox3D>("AttackHitbox");
         Require(
-            weaponTip.BoneName == "WhirlingTip" && weaponTip.UseExternalSkeleton,
-            "Player WhirlingTipSocket is not bound to the authored secondary-blade edge.");
+            weaponBase.BoneName == "WhirlingBladeBase" &&
+            weaponTip.BoneName == "WhirlingBladeTip" &&
+            weaponBase.UseExternalSkeleton && weaponTip.UseExternalSkeleton,
+            "Player Whirling blade socket pair is not bound to its dedicated bones.");
+        Require(secondaryBlade?.Mesh is not null,
+            "Player Whirling Blade alignment could not resolve visible geometry.");
         player.SetMutation(MutationId.WhirlingBlade);
 
-        var direction = Vector3.Right;
         var initialSecondPassCount = player.WhirlSecondPassCount;
-        Require(player.BeginAttackForDirection(direction),
+        Require(player.BeginAttackForDirection(Vector3.Right),
             "Player Whirling Blade attack could not begin.");
 
         var samples = 0;
         var maximumError = 0.0f;
         var minimumObservedDirectionDot = 1.0f;
-        var minimumAllowedDirectionDot = Mathf.Cos(
-            Mathf.DegToRad(player.AttackHalfAngleDegrees + AngularToleranceDegrees));
+        var minimumAllowedDirectionDot = Mathf.Cos(Mathf.DegToRad(AngularToleranceDegrees));
         for (var frame = 0; frame < 90; frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
             var secondPassStarted = player.WhirlSecondPassCount > initialSecondPassCount;
             if (secondPassStarted && hitbox.IsActive)
             {
-                var tipOffset = weaponTip.GlobalPosition - player.GlobalPosition;
-                tipOffset.Y = 0.0f;
-                var radius = tipOffset.Length();
-                maximumError = Mathf.Max(
-                    maximumError,
-                    Mathf.Abs(radius - player.AttackRange));
+                var visibleTip = ResolveFarthestAabbEndpoint(
+                    secondaryBlade!,
+                    weaponBase.GlobalPosition);
+                var socketDirection = weaponTip.GlobalPosition - weaponBase.GlobalPosition;
+                var visibleDirection = visibleTip - weaponBase.GlobalPosition;
+                maximumError = Mathf.Max(maximumError, weaponTip.GlobalPosition.DistanceTo(visibleTip));
                 samples++;
-                var directionDot = radius > 0.0001f
-                    ? tipOffset.Normalized().Dot(direction)
+                var directionDot = socketDirection.LengthSquared() > 0.0001f &&
+                    visibleDirection.LengthSquared() > 0.0001f
+                    ? socketDirection.Normalized().Dot(visibleDirection.Normalized())
                     : -1.0f;
                 minimumObservedDirectionDot = Mathf.Min(minimumObservedDirectionDot, directionDot);
             }
@@ -235,8 +642,8 @@ public partial class GXWeaponAlignmentSmoke : Node
         Require(
             maximumError <= MaximumAlignmentErrorMeters &&
             minimumObservedDirectionDot >= minimumAllowedDirectionDot,
-            $"Player weapon tip missed the Whirling Blade second-pass edge/sector " +
-            $"(maximum_radial_error={maximumError:0.###} m, " +
+            $"Player WhirlingTipSocket missed the visible second-pass blade endpoint " +
+            $"(maximum_endpoint_error={maximumError:0.###} m, " +
             $"minimum_direction_dot={minimumObservedDirectionDot:0.###}, " +
             $"required_error<={MaximumAlignmentErrorMeters:0.###}, " +
             $"required_dot>={minimumAllowedDirectionDot:0.###}).");

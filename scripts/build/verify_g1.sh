@@ -40,4 +40,4 @@ test "$actual_blend" = "$expected_blend"
 "$godot_bin" --headless --path . tests/TestRunner.tscn
 "$godot_bin" --headless --path . -- --gx-alignment-smoke
 
-echo "G1_PLAYER_PASS triangles=1788 bones=19 materials=2 animations=12"
+echo "G1_PLAYER_PASS triangles=1788 bones=21 materials=2 animations=12"

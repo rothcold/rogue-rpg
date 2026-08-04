@@ -389,8 +389,18 @@ bone_name = &"WeaponTip"
 use_external_skeleton = true
 external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
 
+[node name="WeaponBaseSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
+bone_name = &"WeaponBase"
+use_external_skeleton = true
+external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
+
+[node name="WhirlingBaseSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
+bone_name = &"WhirlingBladeBase"
+use_external_skeleton = true
+external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
+
 [node name="WhirlingTipSocket" type="BoneAttachment3D" parent="Player/VisualRoot"]
-bone_name = &"WhirlingTip"
+bone_name = &"WhirlingBladeTip"
 use_external_skeleton = true
 external_skeleton = NodePath("../G1Proxy/PlayerRig/Skeleton3D")
 

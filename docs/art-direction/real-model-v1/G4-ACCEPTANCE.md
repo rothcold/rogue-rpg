@@ -19,8 +19,8 @@ motion, and playtest sign-off remains intentionally deferred to the user.
 - Acceptance matrix:
   `docs/art-direction/real-model-v1/acceptance/g4/matrix/`
 
-PLAYER_GLB_SHA256: 6bd3604fc8f937c58ad6cce88e582f03d528b1e44da9792cf60e79d6211d6937
-PLAYER_BLEND_SHA256: 3e51ed3d3df999e8df0e22237a1ff44920285721c1c3bea291dda391d449e181
+PLAYER_GLB_SHA256: 69c68fc505c8fa360cf90f3fa125e5f78067bdbbdc3142627136787d65f817fb
+PLAYER_BLEND_SHA256: fcde1d7de68f03cb4c465aa0d8ffb98488db4036cf8f9fb0da7b6e7afd1c9993
 BOSS_GLB_SHA256: 2dcf41b2a1c37f75c6ed25d3eb1adaf0d023b72145bc1991c9b3903e3af9c31d
 BOSS_BLEND_SHA256: e58f08d07b82fdf48f28dd4c50c35192e976405159ad17debda5febfbcce6f72
 WHIRLING_GLB_SHA256: 3b07cbcea29560f3b84479f5d96bffa998b9cdc15c29b93228fe249227bd3874
@@ -32,10 +32,10 @@ MUTATIONS_BLEND_SHA256: 58cf94b56593b239085f63670721bf59dc4269acab8db78c80b5bda3
 
 | Form | Triangles | Bones | Material families | Required clips |
 |---|---:|---:|---:|---:|
-| Player base | 1,788 | 19 | 2 | 12 |
-| Player + Whirling Blade | 1,964 | 19 | 2 | 12 |
-| Player + Aftershock | 2,048 | 19 | 2 | 12 |
-| Player + Piercing | 2,004 | 19 | 2 | 12 |
+| Player base | 1,788 | 21 | 2 | 12 |
+| Player + Whirling Blade | 1,964 | 21 | 2 | 12 |
+| Player + Aftershock | 2,048 | 21 | 2 | 12 |
+| Player + Piercing | 2,004 | 21 | 2 | 12 |
 | Shooter | 1,064 | 13 | 2 | 6 |
 | Chaser | 868 | 10 | 2 | 7 |
 | Boss | 1,668 | 14 | 2 | 8 |
@@ -62,8 +62,8 @@ Allowed radial error is `0.25 m`.
 
 | Attack | Samples | Maximum radial error | Minimum direction dot |
 |---|---:|---:|---:|
-| Player base | 7 | 0.043 m | 0.999 |
-| Player Piercing | 7 | 0.134 m | 1.000 |
+| Player base | 7 | 0.040 m | 0.999 |
+| Player Piercing | 7 | 0.128 m | 1.000 |
 | Player Whirling second pass | 6 | 0.000 m | 1.000 |
 | Chaser base | 6 | 0.023 m | 1.000 |
 | Chaser teaching sweep | 6 | 0.045 m | 1.000 |

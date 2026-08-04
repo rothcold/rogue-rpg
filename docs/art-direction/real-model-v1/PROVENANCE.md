@@ -64,8 +64,8 @@ timing, and movement values remain unchanged.
 
 | Asset | SHA-256 |
 |---|---|
-| `player_g1.glb` | `6bd3604fc8f937c58ad6cce88e582f03d528b1e44da9792cf60e79d6211d6937` |
-| `player_g1.blend` | `3e51ed3d3df999e8df0e22237a1ff44920285721c1c3bea291dda391d449e181` |
+| `player_g1.glb` | `69c68fc505c8fa360cf90f3fa125e5f78067bdbbdc3142627136787d65f817fb` |
+| `player_g1.blend` | `fcde1d7de68f03cb4c465aa0d8ffb98488db4036cf8f9fb0da7b6e7afd1c9993` |
 
 The editable source directory has a `.gdignore`; exported builds consume only
 the GLB asset.

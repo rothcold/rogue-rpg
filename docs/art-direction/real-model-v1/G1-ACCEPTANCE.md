@@ -13,15 +13,15 @@ remains deferred to the user.
 - Animation graph: `scripts/presentation/PlayerAnimationTree.cs`
 - Alignment harness: `tests/Integration/GXWeaponAlignmentSmoke.cs`
 
-GLB_SHA256: 6bd3604fc8f937c58ad6cce88e582f03d528b1e44da9792cf60e79d6211d6937
-BLEND_SHA256: 3e51ed3d3df999e8df0e22237a1ff44920285721c1c3bea291dda391d449e181
+GLB_SHA256: 69c68fc505c8fa360cf90f3fa125e5f78067bdbbdc3142627136787d65f817fb
+BLEND_SHA256: fcde1d7de68f03cb4c465aa0d8ffb98488db4036cf8f9fb0da7b6e7afd1c9993
 
 ## Asset contract
 
 | Check | Result | Budget |
 |---|---:|---:|
 | Triangles | 1,788 | ≤25,000 |
-| Bones | 19 | ≤64 |
+| Bones | 21 | ≤64 |
 | Materials | 2 | ≤2 |
 | Imported clips | 12 | 12 required |
 | Unit scale | 1.0 | 1.0 |
@@ -29,18 +29,21 @@ BLEND_SHA256: 3e51ed3d3df999e8df0e22237a1ff44920285721c1c3bea291dda391d449e181
 
 Required bones:
 
-`Root`, `Body`, `Core`, `Sensor`, `Restraint`, `WeaponArm`, `WeaponTip`,
+`Root`, `Body`, `Core`, `Sensor`, `Restraint`, `WeaponArm`, `WeaponBase`, `WeaponTip`,
 `NormalArm`, `NormalForearm`, `UpperLegL`, `LowerLegL`, `FootL`, `UpperLegR`,
 `LowerLegR`, `FootR`
 
 G4 extends the same rig with authored mutation controls:
-`WhirlingTip`, `MutationWhirl`, `MutationPierce`, and `AftershockEmitter`.
+`WhirlingBladeBase`, `WhirlingBladeTip`, `MutationWhirl`,
+`MutationPierce`, and `AftershockEmitter`.
 
 Stable Godot sockets:
 
 - `FXCoreSocket` → `Core`
+- `WeaponBaseSocket` → `WeaponBase`
 - `WeaponTipSocket` → `WeaponTip`
-- `WhirlingTipSocket` → `WhirlingTip` (secondary-blade acceptance marker)
+- `WhirlingBaseSocket` → `WhirlingBladeBase`
+- `WhirlingTipSocket` → `WhirlingBladeTip`
 - `RestraintSocket` → `Restraint`
 
 Imported in-place clips:
@@ -56,7 +59,7 @@ window. It compares the authored `WeaponTipSocket` against both the gameplay
 attack radius and the legal sector.
 
 - Active samples: 7
-- Maximum observed radial error: 0.043 m
+- Maximum observed radial error: 0.040 m
 - Allowed radial error: 0.25 m
 - Minimum direction dot: 0.998
 - Result: PASS

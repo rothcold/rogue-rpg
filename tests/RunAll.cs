@@ -1074,7 +1074,20 @@ public partial class RunAll : Node
     {
         var fixture = new Node3D();
         var visualRoot = new Node3D { Name = "VisualRoot" };
-        var driver = new VisualStateDriver { Name = "VisualStateDriver" };
+        var driver = new VisualStateDriver
+        {
+            Name = "VisualStateDriver",
+            WhirlingBaseSocketPath = new NodePath("../VisualRoot/WhirlingBaseSocket"),
+            WhirlingTipSocketPath = new NodePath("../VisualRoot/WhirlingTipSocket"),
+        };
+        var weaponBase = new Node3D { Name = "WeaponBaseSocket" };
+        var weaponTip = new Node3D { Name = "WeaponTipSocket" };
+        var whirlingBase = new Node3D { Name = "WhirlingBaseSocket" };
+        var whirlingTip = new Node3D { Name = "WhirlingTipSocket" };
+        visualRoot.AddChild(weaponBase);
+        visualRoot.AddChild(weaponTip);
+        visualRoot.AddChild(whirlingBase);
+        visualRoot.AddChild(whirlingTip);
         fixture.AddChild(visualRoot);
         fixture.AddChild(driver);
         AddChild(fixture);
@@ -1090,6 +1103,34 @@ public partial class RunAll : Node
         driver.PlayOneShot("aftershock_burst");
         Require(driver.LastOneShotClip == "aftershock_burst" && driver.OneShotCount == 1,
             "VisualStateDriver did not fire an additive one-shot.");
+        Require(
+            driver.TryResolvePrimaryBladeSockets(out var resolvedWeaponBase, out var resolvedWeaponTip) &&
+            resolvedWeaponBase == weaponBase && resolvedWeaponTip == weaponTip,
+            "VisualStateDriver did not resolve the complete primary blade socket pair.");
+        Require(
+            driver.TryResolveWhirlingBladeSockets(out var resolvedWhirlingBase, out var resolvedWhirlingTip) &&
+            resolvedWhirlingBase == whirlingBase && resolvedWhirlingTip == whirlingTip,
+            "VisualStateDriver did not resolve the complete Whirling blade socket pair.");
+
+        weaponBase.Name = "DetachedWeaponBaseSocket";
+        Require(
+            !driver.TryResolvePrimaryBladeSockets(out _, out _) &&
+            driver.MissingPrimaryBladeSocketPairFallbackCount == 1,
+            "A missing primary blade base did not select and report static fallback.");
+        driver.TryResolvePrimaryBladeSockets(out _, out _);
+        Require(driver.MissingPrimaryBladeSocketPairFallbackCount == 1,
+            "A missing primary blade pair warned more than once.");
+        weaponBase.Name = "WeaponBaseSocket";
+
+        whirlingTip.Name = "DetachedWhirlingTipSocket";
+        Require(
+            !driver.TryResolveWhirlingBladeSockets(out _, out _) &&
+            driver.MissingWhirlingBladeSocketPairFallbackCount == 1,
+            "A missing Whirling blade tip did not select and report static fallback.");
+        driver.TryResolveWhirlingBladeSockets(out _, out _);
+        Require(driver.MissingWhirlingBladeSocketPairFallbackCount == 1,
+            "A missing Whirling blade pair warned more than once.");
+        whirlingTip.Name = "WhirlingTipSocket";
 
         driver.SetState("hurt", false);
         Require(Mathf.IsEqualApprox(driver.HitFlashStrength, 1.0f),
@@ -1133,8 +1174,10 @@ public partial class RunAll : Node
                      "Body",
                      "Core",
                      "WeaponArm",
+                     "WeaponBase",
                      "WeaponTip",
-                     "WhirlingTip",
+                     "WhirlingBladeBase",
+                     "WhirlingBladeTip",
                      "Restraint",
                      "MutationWhirl",
                      "MutationPierce",
@@ -1148,8 +1191,10 @@ public partial class RunAll : Node
         foreach (var (socketPath, boneName) in new[]
                  {
                      ("Player/VisualRoot/FXCoreSocket", "Core"),
+                     ("Player/VisualRoot/WeaponBaseSocket", "WeaponBase"),
                      ("Player/VisualRoot/WeaponTipSocket", "WeaponTip"),
-                     ("Player/VisualRoot/WhirlingTipSocket", "WhirlingTip"),
+                     ("Player/VisualRoot/WhirlingBaseSocket", "WhirlingBladeBase"),
+                     ("Player/VisualRoot/WhirlingTipSocket", "WhirlingBladeTip"),
                      ("Player/VisualRoot/RestraintSocket", "Restraint"),
                  })
         {
@@ -1157,6 +1202,36 @@ public partial class RunAll : Node
             Require(socket.UseExternalSkeleton && socket.BoneName == boneName,
                 $"{socket.Name} was not bound to the stable {boneName} bone contract.");
         }
+        var whirlingBaseSocket =
+            main.GetNode<BoneAttachment3D>("Player/VisualRoot/WhirlingBaseSocket");
+        var whirlingTipSocket =
+            main.GetNode<BoneAttachment3D>("Player/VisualRoot/WhirlingTipSocket");
+        Require(
+            playerVisualState.TryResolvePrimaryBladeSockets(
+                out var primaryBladeBase,
+                out var primaryBladeTip) &&
+            primaryBladeBase == main.GetNode<Node3D>("Player/VisualRoot/WeaponBaseSocket") &&
+            primaryBladeTip == main.GetNode<Node3D>("Player/VisualRoot/WeaponTipSocket"),
+            "Player primary blade socket pair did not resolve after scene instantiation.");
+        Require(
+            playerVisualState.TryResolveWhirlingBladeSockets(
+                out var whirlingBladeBase,
+                out var whirlingBladeTip) &&
+            whirlingBladeBase == whirlingBaseSocket &&
+            whirlingBladeTip == whirlingTipSocket,
+            "Player Whirling blade socket pair did not resolve after scene instantiation.");
+
+        var repeatedMain = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
+        AddChild(repeatedMain);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var repeatedPlayerVisualState =
+            repeatedMain.GetNode<VisualStateDriver>("Player/VisualStateDriver");
+        Require(
+            repeatedPlayerVisualState.TryResolvePrimaryBladeSockets(out _, out _) &&
+            repeatedPlayerVisualState.TryResolveWhirlingBladeSockets(out _, out _),
+            "Player blade socket pairs did not resolve after repeated scene instantiation.");
+        repeatedMain.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
         var playerMeshes = DescendantsOfType<MeshInstance3D>(playerModel).ToArray();
         var triangleCount = playerMeshes.Sum(

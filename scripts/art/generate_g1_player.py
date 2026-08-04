@@ -27,6 +27,7 @@ BODY_MID = (0.11, 0.14, 0.17, 1.0)
 CERAMIC = (0.64, 0.61, 0.53, 1.0)
 CLAMP = (0.19, 0.21, 0.22, 1.0)
 CORE_CYAN = (0.01, 0.78, 0.92, 1.0)
+SOCKET_BONES = {"WeaponBase", "WhirlingBladeBase", "WhirlingBladeTip"}
 
 
 def clear_scene() -> None:
@@ -263,8 +264,8 @@ def create_armature() -> bpy.types.Object:
         "Sensor": ((0.0, -0.02, 1.62), (0.0, -0.08, 1.92), "Body"),
         "Restraint": ((0.0, 0.0, 1.60), (0.0, 0.0, 1.82), "Body"),
         "WeaponArm": ((0.38, -0.01, 1.52), (0.55, -0.73, 1.02), "Body"),
+        "WeaponBase": ((0.52, -0.70, 1.05), (0.52, -0.80, 1.03), "WeaponArm"),
         "WeaponTip": ((0.52, -2.72, 0.90), (0.52, -2.82, 0.88), "WeaponArm"),
-        "WhirlingTip": ((0.0, -2.60, 0.90), (0.0, -2.70, 0.88), "Root"),
         "NormalArm": ((-0.38, -0.01, 1.52), (-0.52, -0.08, 1.13), "Body"),
         "NormalForearm": ((-0.52, -0.08, 1.13), (-0.54, -0.24, 0.86), "NormalArm"),
         "UpperLegL": ((-0.22, 0.0, 0.88), (-0.27, -0.02, 0.49), "Body"),
@@ -274,6 +275,8 @@ def create_armature() -> bpy.types.Object:
         "LowerLegR": ((0.27, -0.02, 0.49), (0.29, -0.07, 0.13), "UpperLegR"),
         "FootR": ((0.29, -0.07, 0.13), (0.29, -0.32, 0.06), "LowerLegR"),
         "MutationWhirl": ((0.52, -0.68, 1.06), (0.52, -0.98, 1.01), "WeaponArm"),
+        "WhirlingBladeBase": ((0.52, -0.68, 1.06), (0.52, -0.78, 1.04), "MutationWhirl"),
+        "WhirlingBladeTip": ((0.4875, 2.2768, 0.9044), (0.4875, 2.1782, 0.8880), "MutationWhirl"),
         "MutationPierce": ((0.52, -0.68, 1.06), (0.52, -0.98, 1.01), "WeaponArm"),
         "AftershockEmitter": ((0.0, 0.18, 1.34), (0.0, 0.18, 1.58), "Restraint"),
     }
@@ -284,7 +287,9 @@ def create_armature() -> bpy.types.Object:
         bone.tail = tail
         bone.use_deform = name not in {
             "WeaponTip",
-            "WhirlingTip",
+            "WeaponBase",
+            "WhirlingBladeBase",
+            "WhirlingBladeTip",
             "MutationWhirl",
             "MutationPierce",
             "AftershockEmitter",
@@ -407,6 +412,8 @@ def key_pose(
     for name, location in locations.items():
         armature.pose.bones[name].location = location
     for bone in armature.pose.bones:
+        if bone.name in SOCKET_BONES:
+            continue
         bone.keyframe_insert("rotation_euler", frame=frame, group=bone.name)
         bone.keyframe_insert("location", frame=frame, group=bone.name)
 
