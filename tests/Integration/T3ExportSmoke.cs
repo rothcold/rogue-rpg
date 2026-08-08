@@ -39,7 +39,7 @@ public partial class T3ExportSmoke : Node
                     throw new InvalidOperationException($"Could not begin attack {attack + 1}.");
                 }
 
-                for (var frame = 0; frame < 34; frame++)
+                for (var frame = 0; frame < 55; frame++)
                 {
                     await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
                 }

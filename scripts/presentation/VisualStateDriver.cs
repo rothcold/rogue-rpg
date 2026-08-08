@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using ShiftingArena.Actors.Player;
 
 namespace ShiftingArena.Presentation;
 
@@ -198,6 +199,16 @@ public partial class VisualStateDriver : Node
             "Whirling",
             out bladeBase,
             out bladeTip);
+    }
+
+    internal bool TryResolveBladeSockets(
+        MeleeBladeSocketSet socketSet,
+        out Node3D? bladeBase,
+        out Node3D? bladeTip)
+    {
+        return socketSet == MeleeBladeSocketSet.Whirling
+            ? TryResolveWhirlingBladeSockets(out bladeBase, out bladeTip)
+            : TryResolvePrimaryBladeSockets(out bladeBase, out bladeTip);
     }
 
     internal static Vector2 CalculateDirectionalBlend(

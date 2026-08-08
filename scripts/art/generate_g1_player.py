@@ -598,6 +598,20 @@ def create_animations(armature: bpy.types.Object) -> list[bpy.types.Action]:
             ],
             True,
         ),
+        # Horizontal slash, right to left, driven by the weapon arm alone.
+        #
+        # `Body` parents Core, Sensor, Restraint, WeaponArm, NormalArm and both
+        # legs, so any yaw on it rotates the whole character -- that reads as
+        # the body sliding sideways, not as a swing. `WeaponArm` parents only
+        # the weapon and its mutation sockets, so the sweep belongs there and
+        # `Body` keeps a small forward pitch (index 0) for weight only. Its yaw
+        # (index 1, world up) and roll (index 2) stay at zero.
+        #
+        # `WeaponArm` has no world-aligned local axis, so a small-angle
+        # decomposition drifts badly across a 135 deg swing. These values are
+        # the exact solution of B = M^-1 * Rz(yaw) * M against the bone's rest
+        # matrix; the trailing comment on each key is the world yaw it encodes.
+        # Frames 5..13 are the spec damage window.
         create_action(
             armature,
             "attack",
@@ -605,36 +619,48 @@ def create_animations(armature: bpy.types.Object) -> list[bpy.types.Action]:
                 (
                     1,
                     {
-                        "Body": (-0.04, 0.0, 0.10),
-                        "WeaponArm": (0.025, 0.015, 0.22),
-                        "NormalArm": (-0.10, 0.0, -0.10),
-                        "UpperLegR": (-0.08, 0.0, 0.0),
+                        "Body": (-0.03, 0.0, 0.0),
+                        "WeaponArm": (-0.1502, 0.1817, 0.1729),  # -17 deg
                     },
                     {},
                 ),
                 (
-                    5,
+                    4,
                     {
-                        "Body": (-0.04, 0.0, 0.17),
-                        "WeaponArm": (0.03, 0.02, 0.32),
-                        "NormalArm": (-0.14, 0.0, -0.12),
+                        "Body": (-0.05, 0.0, 0.0),
+                        "WeaponArm": (-0.4379, 0.7934, 0.5773),  # -66 deg, wind-up
                     },
                     {},
                 ),
                 (
                     7,
                     {
-                        "Body": (0.035, 0.0, -0.13),
-                        "WeaponArm": (-0.02, 0.0, -0.18),
-                        "NormalArm": (0.08, 0.0, 0.08),
+                        "Body": (-0.02, 0.0, 0.0),
+                        "WeaponArm": (-0.1725, 0.2143, 0.1995),  # -20 deg
                     },
-                    {"Body": (0.0, -0.025, 0.0)},
+                    {},
                 ),
                 (
-                    12,
+                    10,
                     {
-                        "Body": (0.04, 0.0, -0.04),
-                        "WeaponArm": (-0.035, 0.0, -0.08),
+                        "Body": (0.03, 0.0, 0.0),
+                        "WeaponArm": (0.4717, -0.2844, -0.5134),  # +40 deg
+                    },
+                    {},
+                ),
+                (
+                    13,
+                    {
+                        "Body": (0.04, 0.0, 0.0),
+                        "WeaponArm": (0.9206, -0.3026, -0.9912),  # +72 deg, follow-through
+                    },
+                    {},
+                ),
+                (
+                    16,
+                    {
+                        "Body": (0.02, 0.0, 0.0),
+                        "WeaponArm": (0.3568, -0.2449, -0.3903),  # +32 deg
                     },
                     {},
                 ),

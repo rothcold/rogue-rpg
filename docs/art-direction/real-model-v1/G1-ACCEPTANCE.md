@@ -13,8 +13,8 @@ remains deferred to the user.
 - Animation graph: `scripts/presentation/PlayerAnimationTree.cs`
 - Alignment harness: `tests/Integration/GXWeaponAlignmentSmoke.cs`
 
-GLB_SHA256: 69c68fc505c8fa360cf90f3fa125e5f78067bdbbdc3142627136787d65f817fb
-BLEND_SHA256: fcde1d7de68f03cb4c465aa0d8ffb98488db4036cf8f9fb0da7b6e7afd1c9993
+GLB_SHA256: 047b64a91f356c94489bc182dd7c0747d8cba3ba2b9b81d57350f54cf3d0cc24
+BLEND_SHA256: 8affe1d05d705b00a4e4ff6e14fdc9438113e813153f22a6f42e18fcf769eddb
 
 ## Asset contract
 

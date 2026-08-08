@@ -22,6 +22,16 @@ public partial class GXWeaponAlignmentSmoke : Node
     private const float AngularToleranceDegrees = 1.0f;
     private const float MinimumVisibleTipTravelMeters = 0.5f;
 
+    /// <summary>
+    /// Minimum planar sweep for a slashing attack. The authored base slash
+    /// sweeps ~139 deg; this floor leaves headroom for retiming while still
+    /// rejecting the ~19 deg forward poke this gate previously accepted.
+    /// </summary>
+    private const float MinimumSlashArcDegrees = 90.0f;
+
+    /// <summary>Minimum planar sweep for the Whirling second pass.</summary>
+    private const float MinimumWhirlArcDegrees = 60.0f;
+
     private readonly List<long> _diagnosticMethodTokens = [];
     private readonly List<ulong> _diagnosticMethodPhysicsFrames = [];
     private int _diagnosticPlaybackStarts;
@@ -49,12 +59,24 @@ public partial class GXWeaponAlignmentSmoke : Node
                 return;
             }
 
-            var (playerSamples, playerMaximumError, playerMinimumDirectionDot) =
-                await SamplePlayerBaseAttack();
-            var (piercingSamples, piercingMaximumError, piercingMinimumDirectionDot) =
-                await SamplePlayerPiercingAttack();
-            var (whirlingSamples, whirlingMaximumError, whirlingMinimumDirectionDot) =
-                await SamplePlayerWhirlingSecondPass();
+            var controller = GetNode<RunController>("../RunController");
+            GetNode<EncounterController>("../EncounterController").ProcessMode =
+                ProcessModeEnum.Disabled;
+            controller.RequestStart();
+            await WaitFor(
+                () => controller.CurrentPhase == RunPhase.ActI,
+                10,
+                "Alignment smoke did not enter ACT I.");
+
+            var baseOverlap = await SamplePlayerBladeOverlap(
+                "player_base", MutationId.None, secondPass: false);
+            var piercingOverlap = await SamplePlayerBladeOverlap(
+                "player_piercing", MutationId.Piercing, secondPass: false);
+            var whirlingFirstOverlap = await SamplePlayerBladeOverlap(
+                "player_whirling_first", MutationId.WhirlingBlade, secondPass: false);
+            var whirlingSecondOverlap = await SamplePlayerBladeOverlap(
+                "player_whirling_second", MutationId.WhirlingBlade, secondPass: true);
+
             var (chaserBaseSamples, chaserBaseMaximumError, chaserBaseMinimumDirectionDot) =
                 await SampleChaserAttack(false);
             var (chaserSweepSamples, chaserSweepMaximumError, chaserSweepMinimumDirectionDot) =
@@ -62,15 +84,11 @@ public partial class GXWeaponAlignmentSmoke : Node
             var (bossSamples, bossMaximumError, bossMinimumDirectionDot) =
                 await SampleBossMeleeAttack();
             GD.Print(
-                $"GX_ALIGNMENT_PASS player_base_samples={playerSamples} " +
-                $"player_base_max_error_m={playerMaximumError:0.###} " +
-                $"player_base_min_direction_dot={playerMinimumDirectionDot:0.###} " +
-                $"player_piercing_samples={piercingSamples} " +
-                $"player_piercing_max_error_m={piercingMaximumError:0.###} " +
-                $"player_piercing_min_direction_dot={piercingMinimumDirectionDot:0.###} " +
-                $"player_whirling_second_samples={whirlingSamples} " +
-                $"player_whirling_second_max_error_m={whirlingMaximumError:0.###} " +
-                $"player_whirling_second_min_direction_dot={whirlingMinimumDirectionDot:0.###} " +
+                "GX_ALIGNMENT_PASS " +
+                FormatBladeOverlap(baseOverlap) + " " +
+                FormatBladeOverlap(piercingOverlap) + " " +
+                FormatBladeOverlap(whirlingFirstOverlap) + " " +
+                FormatBladeOverlap(whirlingSecondOverlap) + " " +
                 $"chaser_base_samples={chaserBaseSamples} " +
                 $"chaser_base_max_error_m={chaserBaseMaximumError:0.###} " +
                 $"chaser_base_min_direction_dot={chaserBaseMinimumDirectionDot:0.###} " +
@@ -164,10 +182,12 @@ public partial class GXWeaponAlignmentSmoke : Node
             definition => definition.Id == MutationId.Piercing)
             ?? throw new InvalidOperationException(
                 "Piercing definition was unavailable to the attack diagnostic.");
-        ValidateTrajectory("base", baseSlash, player.AttackRange);
-        ValidateTrajectory("piercing", piercing, piercingDefinition.BoxLength);
-        ValidateTrajectory("whirling_first", whirlingFirst, player.AttackRange);
-        ValidateTrajectory("whirling_second", whirlingSecond, player.AttackRange);
+        // Piercing is an authored thrust, so it is deliberately exempt from the
+        // sweep floor; every other converted path is a swing and must arc.
+        ValidateTrajectory("base", baseSlash, player.AttackRange, MinimumSlashArcDegrees);
+        ValidateTrajectory("piercing", piercing, piercingDefinition.BoxLength, 0.0f);
+        ValidateTrajectory("whirling_first", whirlingFirst, player.AttackRange, MinimumSlashArcDegrees);
+        ValidateTrajectory("whirling_second", whirlingSecond, player.AttackRange, MinimumWhirlArcDegrees);
 
         await VerifyMethodTrackPlaybackIdentityLimitation();
 
@@ -399,7 +419,8 @@ public partial class GXWeaponAlignmentSmoke : Node
     private static void ValidateTrajectory(
         string label,
         TrajectoryMetrics metrics,
-        float expectedReach)
+        float expectedReach,
+        float minimumArcDegrees)
     {
         Require(metrics.SampleCount >= 5,
             $"{label} trajectory produced too few samples ({metrics.SampleCount}).");
@@ -411,6 +432,14 @@ public partial class GXWeaponAlignmentSmoke : Node
             $"{label} trajectory was effectively static " +
             $"({metrics.CumulativeTipTravel:0.###} m < " +
             $"{MinimumVisibleTipTravelMeters:0.###} m).");
+        // Reach and tip travel alone cannot tell a slash from a thrust: a two
+        // metre blade poked straight forward satisfies both. Swinging paths
+        // must also prove they actually sweep.
+        Require(metrics.MaximumPlanarArcDegrees >= minimumArcDegrees,
+            $"{label} did not sweep: planar arc was " +
+            $"{metrics.MaximumPlanarArcDegrees:0.###} deg, below the " +
+            $"{minimumArcDegrees:0.###} deg minimum for a swinging attack. " +
+            "Reach and tip travel can be satisfied by a forward thrust alone.");
     }
 
     private static string FormatTrajectory(string label, TrajectoryMetrics metrics)
@@ -468,187 +497,210 @@ public partial class GXWeaponAlignmentSmoke : Node
         }
     }
 
-    private async Task<(int Samples, float MaximumError, float MinimumDirectionDot)> SamplePlayerBaseAttack()
-    {
-        var controller = GetNode<RunController>("../RunController");
-        var player = GetNode<PlayerController>("../Player");
-        var weaponTip = GetNode<BoneAttachment3D>("../Player/VisualRoot/WeaponTipSocket");
-        Require(
-            weaponTip.BoneName == "WeaponTip" && weaponTip.UseExternalSkeleton,
-            "Player WeaponTipSocket is not bound through the stable external skeleton contract.");
-
-        controller.RequestStart();
-        await WaitFor(
-            () => controller.CurrentPhase == RunPhase.ActI,
-            10,
-            "Alignment smoke did not enter ACT I.");
-
-        var direction = Vector3.Right;
-        Require(player.BeginAttackForDirection(direction), "Player base attack could not begin.");
-
-        var samples = 0;
-        var maximumError = 0.0f;
-        var minimumObservedDirectionDot = 1.0f;
-        var minimumAllowedDirectionDot = Mathf.Cos(
-            Mathf.DegToRad(player.AttackHalfAngleDegrees + AngularToleranceDegrees));
-        for (var frame = 0; frame < 60; frame++)
-        {
-            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
-            if (player.State == PlayerController.PlayerState.AttackActive)
-            {
-                var tipOffset = weaponTip.GlobalPosition - player.GlobalPosition;
-                tipOffset.Y = 0.0f;
-                var radius = tipOffset.Length();
-                var error = Mathf.Abs(radius - player.AttackRange);
-                maximumError = Mathf.Max(maximumError, error);
-                samples++;
-
-                var directionDot = radius > 0.0001f
-                    ? tipOffset.Normalized().Dot(direction)
-                    : -1.0f;
-                minimumObservedDirectionDot = Mathf.Min(minimumObservedDirectionDot, directionDot);
-            }
-
-            if (samples > 0 && player.State == PlayerController.PlayerState.Move)
-            {
-                break;
-            }
-        }
-
-        Require(samples > 0, "Player base attack produced no active-interval alignment samples.");
-        Require(
-            maximumError <= MaximumAlignmentErrorMeters &&
-            minimumObservedDirectionDot >= minimumAllowedDirectionDot,
-            $"Player weapon tip missed the base hitbox edge/sector " +
-            $"(maximum_radial_error={maximumError:0.###} m, " +
-            $"minimum_direction_dot={minimumObservedDirectionDot:0.###}, " +
-            $"required_error<={MaximumAlignmentErrorMeters:0.###}, " +
-            $"required_dot>={minimumAllowedDirectionDot:0.###}).");
-        return (samples, maximumError, minimumObservedDirectionDot);
-    }
-
-    private async Task<(int Samples, float MaximumError, float MinimumDirectionDot)>
-        SamplePlayerPiercingAttack()
+    /// <summary>
+    /// Independently verifies that one converted player attack path damages a
+    /// target sitting inside its visible swept blade volume, and does not
+    /// damage controls outside it.
+    ///
+    /// This replaces the obsolete "weapon tip sits at exactly AttackRange"
+    /// invariant, which described the old static hitbox rather than the
+    /// animated blade. The probe pass records where the blade actually
+    /// travels during the damage window; the assert pass then places an
+    /// intended target on that recorded path plus two controls (one beyond
+    /// reach, one directly overhead) and requires collision to agree with
+    /// the observed visual geometry.
+    /// </summary>
+    private async Task<BladeOverlapResult> SamplePlayerBladeOverlap(
+        string label,
+        MutationId mutation,
+        bool secondPass)
     {
         var player = GetNode<PlayerController>("../Player");
-        var weaponTip = GetNode<BoneAttachment3D>("../Player/VisualRoot/WeaponTipSocket");
-        var piercing = Array.Find(
-            MutationCatalog.LoadOrdered(),
-            mutation => mutation.Id == MutationId.Piercing)
-            ?? throw new InvalidOperationException(
-                "Piercing definition was unavailable to alignment smoke.");
-        player.SetMutation(MutationId.Piercing);
-
-        var direction = Vector3.Right;
-        Require(player.BeginAttackForDirection(direction), "Player Piercing attack could not begin.");
-
-        var samples = 0;
-        var maximumError = 0.0f;
-        var minimumObservedDirectionDot = 1.0f;
-        var minimumAllowedDirectionDot = Mathf.Cos(Mathf.DegToRad(AngularToleranceDegrees));
-        for (var frame = 0; frame < 60; frame++)
-        {
-            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
-            if (player.State == PlayerController.PlayerState.AttackActive)
-            {
-                var tipOffset = weaponTip.GlobalPosition - player.GlobalPosition;
-                tipOffset.Y = 0.0f;
-                var radius = tipOffset.Length();
-                maximumError = Mathf.Max(maximumError, Mathf.Abs(radius - piercing.BoxLength));
-                samples++;
-                var directionDot = radius > 0.0001f
-                    ? tipOffset.Normalized().Dot(direction)
-                    : -1.0f;
-                minimumObservedDirectionDot = Mathf.Min(minimumObservedDirectionDot, directionDot);
-            }
-
-            if (samples > 0 && player.State == PlayerController.PlayerState.Move)
-            {
-                break;
-            }
-        }
-
-        Require(samples > 0, "Player Piercing attack produced no active-interval alignment samples.");
-        Require(
-            maximumError <= MaximumAlignmentErrorMeters &&
-            minimumObservedDirectionDot >= minimumAllowedDirectionDot,
-            $"Player weapon tip missed the Piercing box edge/axis " +
-            $"(maximum_radial_error={maximumError:0.###} m, " +
-            $"minimum_direction_dot={minimumObservedDirectionDot:0.###}, " +
-            $"required_error<={MaximumAlignmentErrorMeters:0.###}, " +
-            $"required_dot>={minimumAllowedDirectionDot:0.###}).");
-        return (samples, maximumError, minimumObservedDirectionDot);
-    }
-
-    private async Task<(int Samples, float MaximumError, float MinimumDirectionDot)>
-        SamplePlayerWhirlingSecondPass()
-    {
-        var player = GetNode<PlayerController>("../Player");
-        var weaponBase = GetNode<BoneAttachment3D>(
-            "../Player/VisualRoot/WhirlingBaseSocket");
-        var weaponTip = GetNode<BoneAttachment3D>(
-            "../Player/VisualRoot/WhirlingTipSocket");
-        var secondaryBlade = GetNode<BoneAttachment3D>(
-            "../Player/VisualRoot/MutationParts/WhirlingBlade").FindChild(
-                "SecondaryCeramicBlade",
-                true,
-                false) as MeshInstance3D;
         var hitbox = player.GetNode<Hitbox3D>("AttackHitbox");
-        Require(
-            weaponBase.BoneName == "WhirlingBladeBase" &&
-            weaponTip.BoneName == "WhirlingBladeTip" &&
-            weaponBase.UseExternalSkeleton && weaponTip.UseExternalSkeleton,
-            "Player Whirling blade socket pair is not bound to its dedicated bones.");
-        Require(secondaryBlade?.Mesh is not null,
-            "Player Whirling Blade alignment could not resolve visible geometry.");
-        player.SetMutation(MutationId.WhirlingBlade);
+        var socketRoot = secondPass ? "Whirling" : "Weapon";
+        var bladeBase = GetNode<BoneAttachment3D>(
+            $"../Player/VisualRoot/{socketRoot}BaseSocket");
+        var bladeTip = GetNode<BoneAttachment3D>(
+            $"../Player/VisualRoot/{socketRoot}TipSocket");
 
+        var probe = await ProbeBladeWindow(player, hitbox, bladeBase, bladeTip, mutation, secondPass);
+        Require(probe.Count >= 3,
+            $"{label} produced too few blade-window samples to place a target ({probe.Count}).");
+
+        // Track the farthest-reaching tip sample. That point is the strongest
+        // discriminator against the retired static hitbox: for the base slash
+        // it sits at ~2.89 m, outside the old AttackRange circle, so a
+        // regression back to static collision fails here rather than passing
+        // quietly.
+        var maximumPlanarReach = 0.0f;
+        var reachOffset = Vector3.Zero;
+        foreach (var sample in probe)
+        {
+            var offset = sample.Tip - sample.Origin;
+            offset.Y = 0.0f;
+            if (offset.Length() > maximumPlanarReach)
+            {
+                maximumPlanarReach = offset.Length();
+                reachOffset = sample.Tip - sample.Origin;
+            }
+        }
+
+        // Anchor the mid-blade target to the blade's midpoint at the middle of
+        // the recorded window, stored relative to the player so the assert
+        // pass stays correct even if the player shifted between passes. Its
+        // job is proving the sweep covers the whole blade, not only the tip.
+        var middle = probe[probe.Count / 2];
+        var intendedOffset = ((middle.Base + middle.Tip) * 0.5f) - middle.Origin;
+
+        var intended = CreateOverlapTarget();
+        var reachTarget = CreateOverlapTarget();
+        var farControl = CreateOverlapTarget();
+        var highControl = CreateOverlapTarget();
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+        await WaitFor(
+            () => player.State == PlayerController.PlayerState.Move,
+            120,
+            $"{label} did not recover before its blade-overlap assert pass.");
+        var playerOrigin = player.GlobalPosition;
+        intended.Target.GlobalPosition = playerOrigin + intendedOffset;
+        reachTarget.Target.GlobalPosition = playerOrigin + reachOffset;
+        farControl.Target.GlobalPosition = playerOrigin + (Vector3.Right * 8.0f);
+        highControl.Target.GlobalPosition = playerOrigin + intendedOffset + (Vector3.Up * 5.0f);
+
+        player.SetMutation(mutation);
         var initialSecondPassCount = player.WhirlSecondPassCount;
         Require(player.BeginAttackForDirection(Vector3.Right),
-            "Player Whirling Blade attack could not begin.");
+            $"{label} could not begin its blade-overlap assert pass.");
 
-        var samples = 0;
-        var maximumError = 0.0f;
-        var minimumObservedDirectionDot = 1.0f;
-        var minimumAllowedDirectionDot = Mathf.Cos(Mathf.DegToRad(AngularToleranceDegrees));
-        for (var frame = 0; frame < 90; frame++)
+        var deadlineFrames = secondPass ? 150 : 120;
+        for (var frame = 0; frame < deadlineFrames; frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
-            var secondPassStarted = player.WhirlSecondPassCount > initialSecondPassCount;
-            if (secondPassStarted && hitbox.IsActive)
-            {
-                var visibleTip = ResolveFarthestAabbEndpoint(
-                    secondaryBlade!,
-                    weaponBase.GlobalPosition);
-                var socketDirection = weaponTip.GlobalPosition - weaponBase.GlobalPosition;
-                var visibleDirection = visibleTip - weaponBase.GlobalPosition;
-                maximumError = Mathf.Max(maximumError, weaponTip.GlobalPosition.DistanceTo(visibleTip));
-                samples++;
-                var directionDot = socketDirection.LengthSquared() > 0.0001f &&
-                    visibleDirection.LengthSquared() > 0.0001f
-                    ? socketDirection.Normalized().Dot(visibleDirection.Normalized())
-                    : -1.0f;
-                minimumObservedDirectionDot = Mathf.Min(minimumObservedDirectionDot, directionDot);
-            }
-
-            if (samples > 0 && !hitbox.IsActive)
+            var windowReached = !secondPass || player.WhirlSecondPassCount > initialSecondPassCount;
+            if (windowReached &&
+                intended.Health.CurrentHealth < intended.Health.MaxHealth &&
+                reachTarget.Health.CurrentHealth < reachTarget.Health.MaxHealth)
             {
                 break;
             }
         }
 
-        Require(samples > 0,
-            "Player Whirling Blade second pass produced no active-interval alignment samples.");
-        Require(
-            maximumError <= MaximumAlignmentErrorMeters &&
-            minimumObservedDirectionDot >= minimumAllowedDirectionDot,
-            $"Player WhirlingTipSocket missed the visible second-pass blade endpoint " +
-            $"(maximum_endpoint_error={maximumError:0.###} m, " +
-            $"minimum_direction_dot={minimumObservedDirectionDot:0.###}, " +
-            $"required_error<={MaximumAlignmentErrorMeters:0.###}, " +
-            $"required_dot>={minimumAllowedDirectionDot:0.###}).");
-        return (samples, maximumError, minimumObservedDirectionDot);
+        var intendedHit = intended.Health.CurrentHealth < intended.Health.MaxHealth;
+        var reachHit = reachTarget.Health.CurrentHealth < reachTarget.Health.MaxHealth;
+        var farExcluded = Mathf.IsEqualApprox(
+            farControl.Health.CurrentHealth, farControl.Health.MaxHealth);
+        var highExcluded = Mathf.IsEqualApprox(
+            highControl.Health.CurrentHealth, highControl.Health.MaxHealth);
+
+        Require(intendedHit,
+            $"{label} did not damage a target placed mid-blade inside its own visible swept " +
+            $"volume (offset={intendedOffset}, window_samples={probe.Count}, " +
+            $"reach={maximumPlanarReach:0.###} m).");
+        Require(reachHit,
+            $"{label} did not damage a target at its own farthest observed blade tip " +
+            $"(offset={reachOffset}, reach={maximumPlanarReach:0.###} m).");
+        Require(farExcluded,
+            $"{label} damaged a control target 8 m away, far beyond its " +
+            $"{maximumPlanarReach:0.###} m observed reach.");
+        Require(highExcluded,
+            $"{label} damaged a control target 5 m directly overhead; the swept volume " +
+            "is not bounded vertically.");
+
+        intended.Target.QueueFree();
+        reachTarget.Target.QueueFree();
+        farControl.Target.QueueFree();
+        highControl.Target.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+        return new BladeOverlapResult(
+            label, probe.Count, maximumPlanarReach, intendedHit, reachHit, farExcluded, highExcluded);
     }
+
+    /// <summary>
+    /// Runs one attack with no targets present and records the blade segment
+    /// on every physics frame the hitbox is armed, so the assert pass can
+    /// place targets against real observed geometry.
+    /// </summary>
+    private async Task<List<(Vector3 Origin, Vector3 Base, Vector3 Tip)>> ProbeBladeWindow(
+        PlayerController player,
+        Hitbox3D hitbox,
+        Node3D bladeBase,
+        Node3D bladeTip,
+        MutationId mutation,
+        bool secondPass)
+    {
+        await WaitFor(
+            () => player.State == PlayerController.PlayerState.Move,
+            120,
+            $"Player did not recover before probing {mutation} blade geometry.");
+        player.SetMutation(mutation);
+        var initialSecondPassCount = player.WhirlSecondPassCount;
+        Require(player.BeginAttackForDirection(Vector3.Right),
+            $"Could not begin the {mutation} blade-geometry probe.");
+
+        var samples = new List<(Vector3 Origin, Vector3 Base, Vector3 Tip)>();
+        var deadlineFrames = secondPass ? 150 : 120;
+        for (var frame = 0; frame < deadlineFrames; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            var inWindow = hitbox.IsActive &&
+                (!secondPass || player.WhirlSecondPassCount > initialSecondPassCount);
+            if (inWindow)
+            {
+                bladeBase.ForceUpdateTransform();
+                bladeTip.ForceUpdateTransform();
+                samples.Add((
+                    player.GlobalPosition,
+                    bladeBase.GlobalPosition,
+                    bladeTip.GlobalPosition));
+            }
+            else if (samples.Count > 0)
+            {
+                break;
+            }
+        }
+
+        return samples;
+    }
+
+    private (Node3D Target, HealthComponent Health) CreateOverlapTarget()
+    {
+        var target = new Node3D();
+        var health = new HealthComponent { Name = "Health", MaxHealth = 500.0f };
+        var hurtbox = new Hurtbox3D
+        {
+            Name = "Hurtbox",
+            Faction = Faction.Enemy,
+            Monitoring = false,
+            CollisionLayer = 64,
+            CollisionMask = 0,
+        };
+        hurtbox.AddChild(new CollisionShape3D { Shape = new SphereShape3D { Radius = 0.25f } });
+        target.AddChild(health);
+        target.AddChild(hurtbox);
+        GetNode<Node3D>("../EnemyContainer").AddChild(target);
+        return (target, health);
+    }
+
+    private static string FormatBladeOverlap(BladeOverlapResult result)
+    {
+        return $"{result.Label}_window_samples={result.WindowSamples} " +
+            $"{result.Label}_reach_m={result.MaximumPlanarReach:0.###} " +
+            $"{result.Label}_midblade_overlap={(result.IntendedHit ? 1 : 0)} " +
+            $"{result.Label}_reach_overlap={(result.ReachHit ? 1 : 0)} " +
+            $"{result.Label}_far_control_excluded={(result.FarControlExcluded ? 1 : 0)} " +
+            $"{result.Label}_high_control_excluded={(result.HighControlExcluded ? 1 : 0)}";
+    }
+
+    private sealed record BladeOverlapResult(
+        string Label,
+        int WindowSamples,
+        float MaximumPlanarReach,
+        bool IntendedHit,
+        bool ReachHit,
+        bool FarControlExcluded,
+        bool HighControlExcluded);
 
     private async Task<(int Samples, float MaximumError, float MinimumDirectionDot)>
         SampleBossMeleeAttack()

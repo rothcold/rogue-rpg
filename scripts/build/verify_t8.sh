@@ -59,6 +59,20 @@ lipo -archs "$app_binary" | grep -qw x86_64
   "--t8-performance-duration=$performance_duration" | tee "$performance_log"
 grep -q '^T8_PERFORMANCE_PASS ' "$performance_log"
 
+# The measured route must prove it actually did combat work. A paused or
+# inactive run would otherwise report a flattering frame time it never earned.
+grep -q 'hit_stop_disabled=1' "$performance_log"
+for counter in attacks stage_base stage_piercing stage_whirling_first \
+  stage_whirling_second sweep_samples shape_queries returned_colliders \
+  accepted_hits feedback_batches synthetic_queries synthetic_colliders; do
+  if grep -qE "(^| )${counter}=0( |$)" "$performance_log"; then
+    echo "T8_PERFORMANCE_FAIL: ${counter} was zero; the route measured idle frames." >&2
+    exit 1
+  fi
+  grep -qE "(^| )${counter}=[0-9]+( |$)" "$performance_log"
+done
+grep -q "synthetic_hurtboxes=32" "$performance_log"
+
 file "$app_binary"
 git diff --check
 

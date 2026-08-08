@@ -9,11 +9,12 @@ acceptance="$project_root/docs/art-direction/real-model-v1/G1-ACCEPTANCE.md"
 glb="$project_root/assets/models/g1/player_g1.glb"
 blend="$project_root/assets/models/g1/source/player_g1.blend"
 lock_backup="$(mktemp)"
+alignment_log="$(mktemp)"
 
 restore_lock()
 {
   cp "$lock_backup" packages.lock.json
-  rm -f "$lock_backup"
+  rm -f "$lock_backup" "$alignment_log"
 }
 
 export DOTNET_ROOT="$dotnet_root"
@@ -38,6 +39,16 @@ test "$actual_blend" = "$expected_blend"
 "$dotnet_bin" build ShiftingArena.csproj --no-restore
 "$godot_bin" --headless --editor --path . --build-solutions --quit
 "$godot_bin" --headless --path . tests/TestRunner.tscn
-"$godot_bin" --headless --path . -- --gx-alignment-smoke
+"$godot_bin" --headless --path . -- --gx-alignment-smoke | tee "$alignment_log"
+grep -q '^GX_ALIGNMENT_PASS ' "$alignment_log"
+
+# Each converted player path must report its own blade-overlap result, so a
+# silently skipped path cannot pass as alignment coverage.
+for path in player_base player_piercing player_whirling_first player_whirling_second; do
+  grep -q "${path}_midblade_overlap=1" "$alignment_log"
+  grep -q "${path}_reach_overlap=1" "$alignment_log"
+  grep -q "${path}_far_control_excluded=1" "$alignment_log"
+  grep -q "${path}_high_control_excluded=1" "$alignment_log"
+done
 
 echo "G1_PLAYER_PASS triangles=1788 bones=21 materials=2 animations=12"

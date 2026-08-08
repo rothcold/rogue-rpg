@@ -129,16 +129,40 @@ public partial class T6MutationExportSmoke : Node
 
         dummy.GlobalPosition = player.GlobalPosition + Vector3.Right * 2.4f;
         Require(player.BeginAttackForDirection(Vector3.Right), "Mutation attack could not begin.");
-        await WaitPhysicsFrames(expectedMutation == MutationId.WhirlingBlade ? 40 : 34);
         if (expectedMutation == MutationId.WhirlingBlade)
         {
-            Require(player.WhirlSecondPassCount == 1, "Whirling Blade did not fire its second pass.");
+            // Attack windows are animation-synced, so the sequence spans the
+            // authored clip rather than a short fixed timer. The second pass
+            // also swings its own arc, which does not retrace the primary
+            // blade's path, so the target is re-anchored to the live Whirling
+            // socket once that stage owns the damage window.
+            var whirlingTipSocket =
+                GetNode<BoneAttachment3D>("../Player/VisualRoot/WhirlingTipSocket");
+            await WaitFor(
+                () => player.State == PlayerController.PlayerState.AttackRecovery,
+                60,
+                "Whirling Blade did not reach recovery after its first pass.");
+            Require(
+                Mathf.IsEqualApprox(dummyHealth.CurrentHealth, healthBefore - 20.0f),
+                "Whirling Blade's first pass did not deal exactly base damage.");
+
+            await WaitFor(
+                () => player.WhirlSecondPassCount == 1,
+                60,
+                "Whirling Blade did not fire its second pass.");
+            dummy.GlobalPosition = whirlingTipSocket.GlobalPosition;
+            await WaitPhysicsFrames(30);
             Require(
                 Mathf.IsEqualApprox(dummyHealth.CurrentHealth, healthBefore - 32.0f),
                 "Whirling Blade did not deal base plus 0.6x damage.");
         }
         else
         {
+            await WaitFor(
+                () => dummyHealth.CurrentHealth < healthBefore,
+                60,
+                "Piercing did not connect within its animation-synced damage window.");
+            await WaitPhysicsFrames(20);
             Require(player.WhirlSecondPassCount == 0, "Piercing incorrectly fired a Whirling Blade pass.");
             Require(
                 Mathf.IsEqualApprox(dummyHealth.CurrentHealth, healthBefore - 20.0f),
