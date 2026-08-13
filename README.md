@@ -116,8 +116,8 @@ The local demo export is intentionally unsigned and not notarized. See [the G4 m
 
 The project favors explicit, testable gameplay code over a large framework:
 
-- Combat damage is driven by state timing rather than animation frame rate.
-- The run controller is the single authority for phases and pause state.
+- Converted player melee damage windows come from a single attack spec and the animation playback that opens them, so collision follows the visible blade. Combat that has not been converted, including enemy attacks and Aftershock, still runs on state timing.
+- The run controller is the single authority for phases and pause state, including queued hit-stop.
 - Scene reloads are used to guarantee clean restarts.
 - Mutations remain data-backed while their runtime hooks stay centralized.
 - Exported builds exercise the same critical flows as the editor build.

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Godot;
 using ShiftingArena.Actors.Player;
 using ShiftingArena.Autoload;
+using ShiftingArena.Cameras;
 using ShiftingArena.Combat;
 using ShiftingArena.Enemies;
 using ShiftingArena.Encounters;
@@ -55,6 +56,12 @@ public partial class RunAll : Node
             await VerifyPlayerDefeatDuringMiniBoss();
             await VerifyVisualStateDriver();
             await VerifyPresentationStructure();
+            await VerifyMeleeAttackWindowPlayback();
+            await VerifyMeleeSequenceCancellation();
+            await VerifyBladeSweep();
+            await VerifyHitStopQueueingAndFreeze();
+            await VerifyCameraAdvancesDuringFreeze();
+            await VerifySameTickHitBatching();
             GD.Print("T7_TESTS_PASS");
             GD.Print("T8_TESTS_PASS");
             GetTree().Quit(0);
@@ -307,17 +314,23 @@ public partial class RunAll : Node
         controller.ResolvePendingForFrame(requestFrame + 1);
         Require(controller.CurrentPhase == RunPhase.ActI, "Frame N request did not resolve during N+1.");
 
-        for (var mask = 0; mask < 8; mask++)
+        for (var mask = 0; mask < 16; mask++)
         {
             controller.SetPauseReason(PauseReason.Manual, false);
             controller.SetPauseReason(PauseReason.FocusLost, false);
             controller.SetPauseReason(PauseReason.Mutation, false);
+            controller.SetPauseReason(PauseReason.HitStop, false);
             controller.SetPauseReason(PauseReason.Manual, (mask & 1) != 0);
             controller.SetPauseReason(PauseReason.FocusLost, (mask & 2) != 0);
             controller.SetPauseReason(PauseReason.Mutation, (mask & 4) != 0);
-            Require(GetTree().Paused == (mask != 0), $"Pause combination {mask:000} is incorrect.");
+            controller.SetPauseReason(PauseReason.HitStop, (mask & 8) != 0);
+            Require(GetTree().Paused == (mask != 0), $"Pause combination {mask:0000} is incorrect.");
         }
 
+        controller.SetPauseReason(PauseReason.HitStop, false);
+        controller.SetPauseReason(PauseReason.Manual, true);
+        controller.SetPauseReason(PauseReason.FocusLost, true);
+        controller.SetPauseReason(PauseReason.Mutation, true);
         controller.SetPauseReason(PauseReason.Manual, false);
         Require(GetTree().Paused, "Removing one reason incorrectly unpaused the tree.");
         controller.SetPauseReason(PauseReason.FocusLost, false);
@@ -457,7 +470,7 @@ public partial class RunAll : Node
         {
             Require(player.BeginAttackForDirection(Vector3.Right),
                 $"Attack {attack + 1} could not start.");
-            for (var frame = 0; frame < 34; frame++)
+            for (var frame = 0; frame < 55; frame++)
             {
                 await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
             }
@@ -670,20 +683,45 @@ public partial class RunAll : Node
         dummy.ActivateForTest();
         dummy.AttackRange = 0.0f;
         var dummyHealth = main.GetNode<HealthComponent>("TrainingDummy/Health");
+        var whirlingTipSocket = main.GetNode<BoneAttachment3D>("Player/VisualRoot/WhirlingTipSocket");
 
+        // The first (primary-blade) pass hits through the swept blade volume
+        // at the dummy's authored scene position.
         Require(player.BeginAttackForDirection(Vector3.Right), "Whirling Blade attack could not start.");
-        for (var frame = 0; frame < 40; frame++)
+        for (var frame = 0;
+             frame < 40 && player.State != PlayerController.PlayerState.AttackRecovery;
+             frame++)
         {
             await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
         }
+        Require(player.State == PlayerController.PlayerState.AttackRecovery,
+            "Whirling Blade did not reach recovery after its first pass.");
+        Require(Mathf.IsEqualApprox(dummyHealth.CurrentHealth, dummyHealth.MaxHealth - 20.0f),
+            "Whirling Blade's first pass did not deal exactly the base-damage hit through the swept primary blade.");
 
+        // The Whirling second pass swings through its own, differently
+        // shaped arc (the authored "whirl_second_hit" clip does not sweep
+        // back through the primary blade's path). Reposition the target to
+        // the live WhirlingTipSocket position as soon as the second pass's
+        // own generation begins, so the swept-volume assertion below tracks
+        // the real animated geometry instead of a fixed, arc-blind spot.
+        for (var frame = 0; frame < 30 && player.WhirlSecondPassCount == 0; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
         Require(player.WhirlSecondPassCount == 1, "Whirling Blade did not fire exactly one second pass.");
         Require(
             main.GetNode<VisualStateDriver>("Player/VisualStateDriver").LastOneShotClip ==
                 "whirl_second_hit",
             "Whirling Blade did not trigger its additive visual one-shot.");
+        dummy.GlobalPosition = whirlingTipSocket.GlobalPosition;
+
+        for (var frame = 0; frame < 30; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
         Require(Mathf.IsEqualApprox(dummyHealth.CurrentHealth, dummyHealth.MaxHealth - 32.0f),
-            "Whirling Blade's total damage across both passes did not match the base + 0.6x contract.");
+            "Whirling Blade's second pass did not deal its 0.6x-damage hit through the swept Whirling blade.");
 
         main.QueueFree();
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -1074,7 +1112,20 @@ public partial class RunAll : Node
     {
         var fixture = new Node3D();
         var visualRoot = new Node3D { Name = "VisualRoot" };
-        var driver = new VisualStateDriver { Name = "VisualStateDriver" };
+        var driver = new VisualStateDriver
+        {
+            Name = "VisualStateDriver",
+            WhirlingBaseSocketPath = new NodePath("../VisualRoot/WhirlingBaseSocket"),
+            WhirlingTipSocketPath = new NodePath("../VisualRoot/WhirlingTipSocket"),
+        };
+        var weaponBase = new Node3D { Name = "WeaponBaseSocket" };
+        var weaponTip = new Node3D { Name = "WeaponTipSocket" };
+        var whirlingBase = new Node3D { Name = "WhirlingBaseSocket" };
+        var whirlingTip = new Node3D { Name = "WhirlingTipSocket" };
+        visualRoot.AddChild(weaponBase);
+        visualRoot.AddChild(weaponTip);
+        visualRoot.AddChild(whirlingBase);
+        visualRoot.AddChild(whirlingTip);
         fixture.AddChild(visualRoot);
         fixture.AddChild(driver);
         AddChild(fixture);
@@ -1090,6 +1141,34 @@ public partial class RunAll : Node
         driver.PlayOneShot("aftershock_burst");
         Require(driver.LastOneShotClip == "aftershock_burst" && driver.OneShotCount == 1,
             "VisualStateDriver did not fire an additive one-shot.");
+        Require(
+            driver.TryResolvePrimaryBladeSockets(out var resolvedWeaponBase, out var resolvedWeaponTip) &&
+            resolvedWeaponBase == weaponBase && resolvedWeaponTip == weaponTip,
+            "VisualStateDriver did not resolve the complete primary blade socket pair.");
+        Require(
+            driver.TryResolveWhirlingBladeSockets(out var resolvedWhirlingBase, out var resolvedWhirlingTip) &&
+            resolvedWhirlingBase == whirlingBase && resolvedWhirlingTip == whirlingTip,
+            "VisualStateDriver did not resolve the complete Whirling blade socket pair.");
+
+        weaponBase.Name = "DetachedWeaponBaseSocket";
+        Require(
+            !driver.TryResolvePrimaryBladeSockets(out _, out _) &&
+            driver.MissingPrimaryBladeSocketPairFallbackCount == 1,
+            "A missing primary blade base did not select and report static fallback.");
+        driver.TryResolvePrimaryBladeSockets(out _, out _);
+        Require(driver.MissingPrimaryBladeSocketPairFallbackCount == 1,
+            "A missing primary blade pair warned more than once.");
+        weaponBase.Name = "WeaponBaseSocket";
+
+        whirlingTip.Name = "DetachedWhirlingTipSocket";
+        Require(
+            !driver.TryResolveWhirlingBladeSockets(out _, out _) &&
+            driver.MissingWhirlingBladeSocketPairFallbackCount == 1,
+            "A missing Whirling blade tip did not select and report static fallback.");
+        driver.TryResolveWhirlingBladeSockets(out _, out _);
+        Require(driver.MissingWhirlingBladeSocketPairFallbackCount == 1,
+            "A missing Whirling blade pair warned more than once.");
+        whirlingTip.Name = "WhirlingTipSocket";
 
         driver.SetState("hurt", false);
         Require(Mathf.IsEqualApprox(driver.HitFlashStrength, 1.0f),
@@ -1133,8 +1212,10 @@ public partial class RunAll : Node
                      "Body",
                      "Core",
                      "WeaponArm",
+                     "WeaponBase",
                      "WeaponTip",
-                     "WhirlingTip",
+                     "WhirlingBladeBase",
+                     "WhirlingBladeTip",
                      "Restraint",
                      "MutationWhirl",
                      "MutationPierce",
@@ -1148,8 +1229,10 @@ public partial class RunAll : Node
         foreach (var (socketPath, boneName) in new[]
                  {
                      ("Player/VisualRoot/FXCoreSocket", "Core"),
+                     ("Player/VisualRoot/WeaponBaseSocket", "WeaponBase"),
                      ("Player/VisualRoot/WeaponTipSocket", "WeaponTip"),
-                     ("Player/VisualRoot/WhirlingTipSocket", "WhirlingTip"),
+                     ("Player/VisualRoot/WhirlingBaseSocket", "WhirlingBladeBase"),
+                     ("Player/VisualRoot/WhirlingTipSocket", "WhirlingBladeTip"),
                      ("Player/VisualRoot/RestraintSocket", "Restraint"),
                  })
         {
@@ -1157,6 +1240,36 @@ public partial class RunAll : Node
             Require(socket.UseExternalSkeleton && socket.BoneName == boneName,
                 $"{socket.Name} was not bound to the stable {boneName} bone contract.");
         }
+        var whirlingBaseSocket =
+            main.GetNode<BoneAttachment3D>("Player/VisualRoot/WhirlingBaseSocket");
+        var whirlingTipSocket =
+            main.GetNode<BoneAttachment3D>("Player/VisualRoot/WhirlingTipSocket");
+        Require(
+            playerVisualState.TryResolvePrimaryBladeSockets(
+                out var primaryBladeBase,
+                out var primaryBladeTip) &&
+            primaryBladeBase == main.GetNode<Node3D>("Player/VisualRoot/WeaponBaseSocket") &&
+            primaryBladeTip == main.GetNode<Node3D>("Player/VisualRoot/WeaponTipSocket"),
+            "Player primary blade socket pair did not resolve after scene instantiation.");
+        Require(
+            playerVisualState.TryResolveWhirlingBladeSockets(
+                out var whirlingBladeBase,
+                out var whirlingBladeTip) &&
+            whirlingBladeBase == whirlingBaseSocket &&
+            whirlingBladeTip == whirlingTipSocket,
+            "Player Whirling blade socket pair did not resolve after scene instantiation.");
+
+        var repeatedMain = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
+        AddChild(repeatedMain);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var repeatedPlayerVisualState =
+            repeatedMain.GetNode<VisualStateDriver>("Player/VisualStateDriver");
+        Require(
+            repeatedPlayerVisualState.TryResolvePrimaryBladeSockets(out _, out _) &&
+            repeatedPlayerVisualState.TryResolveWhirlingBladeSockets(out _, out _),
+            "Player blade socket pairs did not resolve after repeated scene instantiation.");
+        repeatedMain.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
         var playerMeshes = DescendantsOfType<MeshInstance3D>(playerModel).ToArray();
         var triangleCount = playerMeshes.Sum(
@@ -1579,6 +1692,802 @@ public partial class RunAll : Node
         main.QueueFree();
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         Require(!GetTree().Paused, "Presentation fixture cleanup left the tree paused.");
+    }
+
+    private async Task VerifyMeleeAttackWindowPlayback()
+    {
+        var mainA = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
+        var mainB = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
+        AddChild(mainA);
+        AddChild(mainB);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+        var treeA = mainA.GetNode<PlayerAnimationTree>("Player/VisualRoot/AnimationTree");
+        var treeB = mainB.GetNode<PlayerAnimationTree>("Player/VisualRoot/AnimationTree");
+        Require(
+            treeA.CallbackModeProcess == AnimationMixer.AnimationCallbackModeProcess.Physics &&
+            treeB.CallbackModeProcess == AnimationMixer.AnimationCallbackModeProcess.Physics,
+            "PlayerAnimationTree did not default to physics callback processing.");
+
+        var baseSpec = MeleeAttackWindowSpecTable.ForKind(MeleeAttackKind.Base);
+        Require(
+            treeA.TryRequestMeleePlayback(baseSpec, out var genA1) && genA1 == 1,
+            "The first melee generation on instance A was not 1.");
+        Require(
+            treeB.TryRequestMeleePlayback(baseSpec, out var genB1) && genB1 == 1,
+            "A second PlayerAnimationTree instance did not own an independent generation counter.");
+        treeA.CancelMeleePlayback(genA1);
+        treeB.CancelMeleePlayback(genB1);
+
+        var eventsA = new List<MeleeBoundaryEvent>();
+        treeA.MeleeBoundaryCrossed += eventsA.Add;
+        var unavailableA = new List<ulong>();
+        treeA.MeleePlaybackUnavailable += unavailableA.Add;
+
+        foreach (var kind in new[]
+                 {
+                     MeleeAttackKind.Base,
+                     MeleeAttackKind.Piercing,
+                     MeleeAttackKind.WhirlingFirst,
+                     MeleeAttackKind.WhirlingSecond,
+                 })
+        {
+            eventsA.Clear();
+            var spec = MeleeAttackWindowSpecTable.ForKind(kind);
+            Require(treeA.TryRequestMeleePlayback(spec, out var generation),
+                $"{kind} melee playback was rejected by a contract-ready animation tree.");
+            for (var frame = 0; frame < 90 && eventsA.Count < 2; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(
+                eventsA.Count == 2 &&
+                eventsA[0].Generation == generation && eventsA[0].Kind == kind &&
+                eventsA[0].Boundary == MeleeBoundaryType.Begin &&
+                eventsA[1].Generation == generation && eventsA[1].Kind == kind &&
+                eventsA[1].Boundary == MeleeBoundaryType.End,
+                $"{kind} melee path did not deliver an ordered Begin/End pair for its own generation.");
+            Require(
+                Mathf.Abs(eventsA[0].AnimationPositionSeconds - spec.BeginSeconds) <= 0.05f &&
+                Mathf.Abs(eventsA[1].AnimationPositionSeconds - spec.EndSeconds) <= 0.05f,
+                $"{kind} melee boundaries fired far from their spec positions " +
+                $"(begin={eventsA[0].AnimationPositionSeconds}, end={eventsA[1].AnimationPositionSeconds}).");
+        }
+
+        // A new attack cannot receive callbacks from the previous playback,
+        // even after the superseded generation already delivered Begin.
+        eventsA.Clear();
+        Require(treeA.TryRequestMeleePlayback(baseSpec, out var staleGeneration),
+            "Could not start the melee playback meant to be superseded.");
+        for (var frame = 0; frame < 20 && eventsA.Count < 1; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(
+            eventsA.Count == 1 && eventsA[0].Generation == staleGeneration &&
+            eventsA[0].Boundary == MeleeBoundaryType.Begin,
+            "Superseded fixture did not reach its Begin crossing before being superseded.");
+
+        var piercingSpec = MeleeAttackWindowSpecTable.ForKind(MeleeAttackKind.Piercing);
+        Require(
+            treeA.TryRequestMeleePlayback(piercingSpec, out var supersedingGeneration) &&
+            supersedingGeneration != staleGeneration,
+            "Superseding melee playback did not allocate a fresh generation.");
+        for (var frame = 0; frame < 90 && eventsA.Count < 3; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(
+            eventsA.Count == 3 &&
+            eventsA[1].Generation == supersedingGeneration && eventsA[1].Kind == MeleeAttackKind.Piercing &&
+            eventsA[1].Boundary == MeleeBoundaryType.Begin &&
+            eventsA[2].Generation == supersedingGeneration && eventsA[2].Kind == MeleeAttackKind.Piercing &&
+            eventsA[2].Boundary == MeleeBoundaryType.End,
+            "The superseding melee playback did not deliver its own Begin/End pair.");
+        Require(
+            !eventsA.Exists(evt => evt.Generation == staleGeneration && evt.Boundary == MeleeBoundaryType.End),
+            "A superseded melee generation illegitimately delivered a late End crossing.");
+
+        // Static fallback when playback position is unavailable: missing clip.
+        var missingClipSpec = new MeleeAttackWindowSpec(
+            MeleeAttackKind.Base,
+            "nonexistent_clip",
+            BeginSeconds: 0.1f,
+            EndSeconds: 0.2f,
+            RecoverySeconds: 0.1f,
+            MeleeBladeSocketSet.Primary,
+            Radius: 2.6f);
+        Require(
+            !treeA.TryRequestMeleePlayback(missingClipSpec, out var rejectedGeneration) &&
+            rejectedGeneration == 0,
+            "A spec referencing a missing clip was accepted instead of using the static fallback.");
+
+        // Spec-derived watchdog: the animation position stalls after Begin
+        // and must not be able to suppress its own watchdog closure.
+        eventsA.Clear();
+        unavailableA.Clear();
+        Require(treeA.TryRequestMeleePlayback(baseSpec, out var stalledGeneration),
+            "Could not start the melee playback meant to stall for the watchdog fixture.");
+        for (var frame = 0; frame < 20 && eventsA.Count < 1; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(eventsA.Count == 1 && eventsA[0].Boundary == MeleeBoundaryType.Begin,
+            "Stall fixture did not reach its Begin crossing before freezing.");
+        treeA.SetMeleeTimingSpeedScaleForTest(0.0f);
+        for (var frame = 0; frame < 60 && unavailableA.Count < 1; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        treeA.SetMeleeTimingSpeedScaleForTest(1.0f);
+        Require(
+            unavailableA.Count == 1 && unavailableA[0] == stalledGeneration,
+            "The spec-derived watchdog did not close a stalled melee generation.");
+        Require(eventsA.Count == 1,
+            "A watchdog-closed melee generation delivered a late End crossing.");
+
+        mainA.QueueFree();
+        mainB.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Require(!GetTree().Paused, "Melee playback fixture cleanup left the tree paused.");
+    }
+
+    private async Task VerifyMeleeSequenceCancellation()
+    {
+        // Roll during Whirling Blade windup cancels the pending second pass.
+        {
+            var main = await CreateActiveMainForCancellationTest();
+            var player = main.GetNode<PlayerController>("Player");
+            player.SetMutation(MutationId.WhirlingBlade);
+
+            Require(player.BeginAttackForDirection(Vector3.Right),
+                "Roll-cancel fixture could not start its attack.");
+            Require(player.State == PlayerController.PlayerState.AttackWindup,
+                "Roll-cancel fixture did not begin in AttackWindup.");
+            Require(player.BeginRollForDirection(Vector3.Left), "Roll did not interrupt AttackWindup.");
+
+            for (var frame = 0; frame < 90; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.WhirlSecondPassCount == 0,
+                "Rolling during windup did not cancel the pending Whirling Blade second pass.");
+
+            main.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Require(!GetTree().Paused, "Roll-cancel fixture cleanup left the tree paused.");
+        }
+
+        // Hurt during the scheduled whirl delay cancels the pending second pass.
+        {
+            var main = await CreateActiveMainForCancellationTest();
+            var player = main.GetNode<PlayerController>("Player");
+            player.SetMutation(MutationId.WhirlingBlade);
+            var playerHurtbox = main.GetNode<Hurtbox3D>("Player/Hurtbox");
+
+            Require(player.BeginAttackForDirection(Vector3.Right),
+                "Hurt-cancel fixture could not start its attack.");
+            for (var frame = 0;
+                 frame < 32 && player.State != PlayerController.PlayerState.AttackRecovery;
+                 frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.State == PlayerController.PlayerState.AttackRecovery,
+                "Hurt-cancel fixture did not reach Recovery before the delay fired.");
+            Require(
+                playerHurtbox.TryReceiveHit(
+                    new DamageInfo(5.0f, Faction.Enemy, Vector3.Left, 0.0f, "whirl_cancel_test")),
+                "Non-fatal damage during recovery was rejected.");
+
+            for (var frame = 0; frame < 90; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.WhirlSecondPassCount == 0,
+                "Hurt during the scheduled delay did not cancel the pending Whirling Blade second pass.");
+
+            main.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Require(!GetTree().Paused, "Hurt-cancel fixture cleanup left the tree paused.");
+        }
+
+        // Death during the scheduled whirl delay cancels the pending second
+        // pass: a dead player must never land a posthumous hit.
+        {
+            var main = await CreateActiveMainForCancellationTest();
+            var player = main.GetNode<PlayerController>("Player");
+            player.SetMutation(MutationId.WhirlingBlade);
+            var playerHurtbox = main.GetNode<Hurtbox3D>("Player/Hurtbox");
+
+            Require(player.BeginAttackForDirection(Vector3.Right),
+                "Death-cancel fixture could not start its attack.");
+            for (var frame = 0;
+                 frame < 32 && player.State != PlayerController.PlayerState.AttackRecovery;
+                 frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.State == PlayerController.PlayerState.AttackRecovery,
+                "Death-cancel fixture did not reach Recovery before the delay fired.");
+            Require(
+                playerHurtbox.TryReceiveHit(
+                    new DamageInfo(999.0f, Faction.Enemy, Vector3.Left, 0.0f, "whirl_death_test")),
+                "Fatal damage during recovery was rejected.");
+            Require(player.State == PlayerController.PlayerState.Dead,
+                "Fatal damage during recovery did not enter the Dead state.");
+
+            for (var frame = 0; frame < 90; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.WhirlSecondPassCount == 0,
+                "Death during the scheduled delay did not cancel the pending Whirling Blade second pass.");
+
+            main.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Require(!GetTree().Paused, "Death-cancel fixture cleanup left the tree paused.");
+        }
+
+        // A mutation change mid-sequence cancels the pending second pass and
+        // does not leave the player stuck in a ghost AttackWindup.
+        {
+            var main = await CreateActiveMainForCancellationTest();
+            var player = main.GetNode<PlayerController>("Player");
+            player.SetMutation(MutationId.WhirlingBlade);
+
+            Require(player.BeginAttackForDirection(Vector3.Right),
+                "Mutation-cancel fixture could not start its attack.");
+            for (var frame = 0; frame < 5; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            player.SetMutation(MutationId.Piercing);
+            Require(player.State == PlayerController.PlayerState.Move,
+                "A mid-windup mutation change left the player stuck instead of returning to Move.");
+
+            for (var frame = 0; frame < 90; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.WhirlSecondPassCount == 0,
+                "A mid-sequence mutation change did not cancel the pending Whirling Blade second pass.");
+            Require(player.State == PlayerController.PlayerState.Move,
+                "The cancelled sequence resumed on its own after the mutation change.");
+
+            main.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Require(!GetTree().Paused, "Mutation-cancel fixture cleanup left the tree paused.");
+        }
+
+        // A new attack owns its own generation and second pass independently
+        // of the previous, already-completed one.
+        {
+            var main = await CreateActiveMainForCancellationTest();
+            var player = main.GetNode<PlayerController>("Player");
+            player.SetMutation(MutationId.WhirlingBlade);
+
+            Require(player.BeginAttackForDirection(Vector3.Right),
+                "New-attack fixture could not start its first attack.");
+            for (var frame = 0; frame < 55; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.State == PlayerController.PlayerState.Move,
+                "New-attack fixture did not return to Move before the second attack.");
+            Require(player.WhirlSecondPassCount == 1,
+                "New-attack fixture's first attack did not complete its own second pass first.");
+
+            Require(player.BeginAttackForDirection(Vector3.Right), "The second attack could not start.");
+            for (var frame = 0; frame < 90; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(player.WhirlSecondPassCount == 2,
+                "A new attack did not schedule and complete its own independent second pass.");
+
+            main.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            Require(!GetTree().Paused, "New-attack fixture cleanup left the tree paused.");
+        }
+
+        // Scene exit mid-sequence does not throw and unsubscribes cleanly.
+        {
+            var main = await CreateActiveMainForCancellationTest();
+            var player = main.GetNode<PlayerController>("Player");
+            player.SetMutation(MutationId.WhirlingBlade);
+            Require(player.BeginAttackForDirection(Vector3.Right),
+                "Scene-exit fixture could not start its attack.");
+            for (var frame = 0; frame < 5; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+
+            main.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            for (var frame = 0; frame < 10; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            }
+            Require(!GetTree().Paused, "Scene-exit fixture cleanup left the tree paused.");
+        }
+    }
+
+    private async Task<Node3D> CreateActiveMainForCancellationTest()
+    {
+        var main = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
+        AddChild(main);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var controller = main.GetNode<RunController>("RunController");
+        main.GetNode<EncounterController>("EncounterController").ProcessMode = ProcessModeEnum.Disabled;
+        controller.RequestStart();
+        controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
+        return main;
+    }
+
+    private async Task VerifyHitStopQueueingAndFreeze()
+    {
+        var controller = new RunController { ValidateOnReady = false };
+        AddChild(controller);
+        controller.RequestStart();
+        controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
+        Require(controller.CurrentPhase == RunPhase.ActI, "Hit-stop fixture did not reach ActI.");
+
+        var clock = 100.0;
+        controller.MonotonicSecondsProvider = () => clock;
+
+        // Pause begins after physics: queuing a hit-stop must not pause the
+        // same tick it was requested on.
+        controller.RequestHitStop(0.1);
+        Require(!GetTree().Paused, "Hit-stop paused the tree on the same tick it was requested.");
+        for (var frame = 0; frame < 5 && !controller.ActivePauseReasons.HasFlag(PauseReason.HitStop); frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(GetTree().Paused && controller.ActivePauseReasons.HasFlag(PauseReason.HitStop),
+            "Hit-stop did not apply on a physics tick after it was requested.");
+
+        // Overlap extends the deadline; it does not restart or stack.
+        clock = 100.05;
+        controller.RequestHitStop(0.2);
+        for (var frame = 0; frame < 5; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        clock = 100.15; // past the original 100.1 deadline, before the extended 100.25 one
+        for (var frame = 0; frame < 3; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(controller.ActivePauseReasons.HasFlag(PauseReason.HitStop),
+            "An overlapping hit-stop request did not extend the deadline past the original duration.");
+
+        // Expiry clears only HitStop; other reasons survive.
+        controller.SetPauseReason(PauseReason.Manual, true);
+        clock = 100.3; // past the extended 100.25 deadline
+        for (var frame = 0; frame < 5 && controller.ActivePauseReasons.HasFlag(PauseReason.HitStop); frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(
+            !controller.ActivePauseReasons.HasFlag(PauseReason.HitStop) &&
+            controller.ActivePauseReasons.HasFlag(PauseReason.Manual) &&
+            GetTree().Paused,
+            "Hit-stop expiry cleared an unrelated pause reason, or failed to clear itself.");
+        controller.SetPauseReason(PauseReason.Manual, false);
+        Require(!GetTree().Paused, "Clearing the last reason after hit-stop expiry left the tree paused.");
+
+        // A terminal transition while hit-stop is active clears it along with
+        // every other run-owned pause reason, so the next run starts unpaused.
+        controller.RequestHitStop(5.0);
+        for (var frame = 0; frame < 5 && !controller.ActivePauseReasons.HasFlag(PauseReason.HitStop); frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(controller.ActivePauseReasons.HasFlag(PauseReason.HitStop),
+            "Terminal-cleanup fixture could not arm a long hit-stop.");
+        controller.RequestPlayerDefeated();
+        controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
+        Require(controller.CurrentPhase == RunPhase.Defeat,
+            "Terminal-cleanup fixture did not reach Defeat.");
+        Require(
+            controller.ActivePauseReasons == PauseReason.None && !GetTree().Paused,
+            "A terminal transition during hit-stop left the tree paused.");
+
+        controller.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Require(!GetTree().Paused, "Hit-stop fixture cleanup left the tree paused.");
+    }
+
+    private async Task VerifyCameraAdvancesDuringFreeze()
+    {
+        var fixture = new Node3D();
+        var target = new Node3D { Name = "Target" };
+        var camera = new CameraRig3D { Name = "Camera", TargetPath = new NodePath("../Target") };
+        fixture.AddChild(target);
+        fixture.AddChild(camera);
+        AddChild(fixture);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+        var clock = 0.0;
+        camera.MonotonicSecondsProvider = () => clock;
+        camera.RequestImpact(Vector3.Right, 1.0f, 0.2f);
+
+        GetTree().Paused = true;
+        var positions = new List<Vector3>();
+        for (var frame = 0; frame < 5; frame++)
+        {
+            clock += 0.02;
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            positions.Add(camera.GlobalPosition);
+        }
+        GetTree().Paused = false;
+
+        Require(
+            positions.Count >= 2 && !positions[0].IsEqualApprox(positions[^1]),
+            "Camera impact offset did not advance while the tree was paused.");
+
+        // Monotonic expiry: past the deadline the impulse contributes nothing.
+        clock += 10.0;
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        var settled = camera.GlobalPosition;
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Require(camera.GlobalPosition.IsEqualApprox(settled),
+            "Camera impact did not expire against the monotonic clock.");
+
+        // Zero direction produces no directional offset (noise-only path).
+        camera.RequestImpact(Vector3.Zero, 1.0f, 0.5f);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Require(camera.GlobalPosition.IsEqualApprox(settled),
+            "A zero-direction impact request produced a directional camera offset.");
+
+        fixture.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Require(!GetTree().Paused, "Camera-freeze fixture cleanup left the tree paused.");
+    }
+
+    private async Task VerifySameTickHitBatching()
+    {
+        var main = GD.Load<PackedScene>("res://scenes/Main.tscn").Instantiate<Node3D>();
+        AddChild(main);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        var controller = main.GetNode<RunController>("RunController");
+        main.GetNode<EncounterController>("EncounterController").ProcessMode = ProcessModeEnum.Disabled;
+        controller.RequestStart();
+        controller.ResolvePendingForFrame(Engine.GetPhysicsFrames() + 1);
+
+        var presentation = main.GetNode<PresentationDirector>("PresentationDirector");
+        var hitbox = main.GetNode<Hitbox3D>("Player/AttackHitbox");
+        var cueCountBefore = presentation.CueCount;
+
+        // Two targets accepted within the same physics tick.
+        hitbox.EmitSignal(Hitbox3D.SignalName.HitConfirmed, "test_tag_a", new Vector3(1.0f, 0.0f, 0.0f));
+        hitbox.EmitSignal(Hitbox3D.SignalName.HitConfirmed, "test_tag_b", new Vector3(-1.0f, 0.0f, 0.0f));
+        Require(presentation.CueCount == cueCountBefore,
+            "The hit-confirm cue fired before the physics-tick boundary flush.");
+        Require(!GetTree().Paused, "Hit-stop paused the tree before the batching flush occurred.");
+
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        Require(presentation.CueCount == cueCountBefore + 1,
+            "Two same-tick hits produced more than one batched audio cue.");
+
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        Require(GetTree().Paused && controller.ActivePauseReasons.HasFlag(PauseReason.HitStop),
+            "Two same-tick hits did not produce exactly one queued hit-stop request.");
+
+        // A hit on a later tick is its own batch, not folded into the previous
+        // one: batching coalesces within a tick, it does not swallow new hits.
+        controller.SetPauseReason(PauseReason.HitStop, false);
+        var cueCountAfterFirstBatch = presentation.CueCount;
+        hitbox.EmitSignal(Hitbox3D.SignalName.HitConfirmed, "test_tag_c", new Vector3(2.0f, 0.0f, 0.0f));
+        for (var frame = 0; frame < 4 && presentation.CueCount == cueCountAfterFirstBatch; frame++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+        Require(presentation.CueCount == cueCountAfterFirstBatch + 1,
+            "A hit on a later physics tick did not produce its own separate feedback batch.");
+
+        main.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        Require(!GetTree().Paused, "Same-tick batching fixture cleanup left the tree paused.");
+    }
+
+    private async Task VerifyBladeSweep()
+    {
+        const uint sweepLayer = 64;
+        var damage = new DamageInfo(10.0f, Faction.Player, Vector3.Right, 0.0f, "sweep_test");
+
+        // Geometry, base/middle/tip contact: three targets, each reachable
+        // only by the capsule tracing that specific point's own motion
+        // between the previous and current physics sample.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var (baseTarget, baseHealth, _) =
+                await CreateSweepTarget(new Vector3(-2.0f, 0.0f, 1.0f), 0.3f, sweepLayer);
+            var (midTarget, midHealth, _) =
+                await CreateSweepTarget(new Vector3(0.0f, 0.0f, 1.0f), 0.3f, sweepLayer);
+            var (tipTarget, tipHealth, _) =
+                await CreateSweepTarget(new Vector3(2.0f, 0.0f, 1.0f), 0.3f, sweepLayer);
+
+            hitbox.ActivateSweep(damage);
+            var accepted = hitbox.SweepSegment(
+                previousBase: new Vector3(-2.0f, 0.0f, -1.0f),
+                previousTip: new Vector3(2.0f, 0.0f, -1.0f),
+                currentBase: new Vector3(-2.0f, 0.0f, 1.0f),
+                currentTip: new Vector3(2.0f, 0.0f, 1.0f),
+                radius: 0.25f);
+
+            Require(accepted == 3, $"Base/middle/tip sweep did not hit all three targets ({accepted}).");
+            Require(baseHealth.CurrentHealth < baseHealth.MaxHealth,
+                "The base-motion capsule missed the base-side target.");
+            Require(midHealth.CurrentHealth < midHealth.MaxHealth,
+                "The middle-motion capsule missed the blade-midpoint target.");
+            Require(tipHealth.CurrentHealth < tipHealth.MaxHealth,
+                "The tip-motion capsule missed the tip-side target.");
+            Require(hitbox.SuccessfulHitCount == 3,
+                "SuccessfulHitCount did not match the three accepted targets.");
+
+            baseTarget.QueueFree();
+            midTarget.QueueFree();
+            tipTarget.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // Boundary contact and arbitrary 3D movement: a diagonal segment,
+        // one target just inside the radius (hit) and one just outside (miss).
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var previous = new Vector3(-1.0f, -1.0f, -1.0f);
+            var current = new Vector3(1.0f, 1.5f, 2.0f);
+            var midpoint = (previous + current) * 0.5f;
+            var (insideTarget, insideHealth, _) =
+                await CreateSweepTarget(midpoint + new Vector3(0.2f, 0.0f, 0.0f), 0.05f, sweepLayer);
+            var (outsideTarget, outsideHealth, _) =
+                await CreateSweepTarget(midpoint + new Vector3(0.55f, 0.0f, 0.0f), 0.05f, sweepLayer);
+
+            hitbox.ActivateSweep(damage);
+            hitbox.SweepSegment(previous, previous, current, current, radius: 0.3f);
+
+            Require(insideHealth.CurrentHealth < insideHealth.MaxHealth,
+                "A target inside the swept capsule radius was missed on a diagonal 3D segment.");
+            Require(Mathf.IsEqualApprox(outsideHealth.CurrentHealth, outsideHealth.MaxHealth),
+                "A target outside the swept capsule radius was incorrectly hit.");
+
+            insideTarget.QueueFree();
+            outsideTarget.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // Zero-length blade and zero frame movement still query a minimum
+        // capsule so a stationary, degenerate segment remains testable.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var stationary = new Vector3(3.0f, 0.0f, 3.0f);
+            var (target, health, _) = await CreateSweepTarget(stationary, 0.1f, sweepLayer);
+
+            hitbox.ActivateSweep(damage);
+            var accepted = hitbox.SweepSegment(stationary, stationary, stationary, stationary, radius: 0.2f);
+
+            Require(accepted == 1,
+                $"A zero-length, zero-movement segment did not query a valid degenerate capsule ({accepted}).");
+            Require(health.CurrentHealth < health.MaxHealth,
+                "A fully stationary, zero-length blade segment missed a target at its own position.");
+
+            target.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // Mask filtering: a target on a layer outside CollisionMask is invisible.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var (target, health, _) = await CreateSweepTarget(new Vector3(0.0f, 0.0f, 5.0f), 0.3f, 128);
+
+            hitbox.ActivateSweep(damage);
+            var accepted = hitbox.SweepSegment(
+                new Vector3(0.0f, 0.0f, 4.8f),
+                new Vector3(0.0f, 0.0f, 4.8f),
+                new Vector3(0.0f, 0.0f, 5.0f),
+                new Vector3(0.0f, 0.0f, 5.0f),
+                radius: 0.3f);
+
+            Require(accepted == 0, "A target outside the hitbox's CollisionMask was incorrectly hit.");
+            Require(Mathf.IsEqualApprox(health.CurrentHealth, health.MaxHealth),
+                "A target outside the hitbox's CollisionMask took damage.");
+
+            target.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // Deduplication across multiple sweep calls in one activation, plus
+        // rejection of invulnerable, friendly-faction, and dead targets.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            var signalCount = 0;
+            hitbox.HitConfirmed += (_, _) => signalCount++;
+
+            var position = new Vector3(6.0f, 0.0f, 0.0f);
+            var (target, health, _) = await CreateSweepTarget(position, 0.3f, sweepLayer);
+
+            hitbox.ActivateSweep(damage);
+            var firstPass = hitbox.SweepSegment(position, position, position, position, radius: 0.5f);
+            var secondPass = hitbox.SweepSegment(position, position, position, position, radius: 0.5f);
+
+            Require(firstPass == 1,
+                $"The first sweep pass did not accept exactly one hit, deduplicating across its own three " +
+                $"capsules aimed at the same point ({firstPass}).");
+            Require(secondPass == 0,
+                $"A repeated sweep pass within the same activation hit an already-hit target ({secondPass}).");
+            Require(hitbox.SuccessfulHitCount == 1, "Deduplication allowed more than one accepted hit per activation.");
+            Require(signalCount == 1, $"HitConfirmed fired more than once for one accepted target ({signalCount}).");
+            Require(Mathf.IsEqualApprox(health.CurrentHealth, health.MaxHealth - 10.0f),
+                "Deduplicated sweep hits applied damage more than once.");
+
+            target.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // Rejection: invulnerable, friendly faction, and dead targets are
+        // geometrically inside the capsule but must not be accepted.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var invulnerablePosition = new Vector3(8.0f, 0.0f, 0.0f);
+            var (invulnerableTarget, invulnerableHealth, invulnerableHurtbox) =
+                await CreateSweepTarget(invulnerablePosition, 0.3f, sweepLayer);
+            invulnerableHurtbox.IsInvulnerable = true;
+
+            var friendlyPosition = new Vector3(9.0f, 0.0f, 0.0f);
+            var (friendlyTarget, friendlyHealth, friendlyHurtbox) =
+                await CreateSweepTarget(friendlyPosition, 0.3f, sweepLayer);
+            friendlyHurtbox.Faction = Faction.Player;
+
+            var deadPosition = new Vector3(10.0f, 0.0f, 0.0f);
+            var (deadTarget, deadHealth, _) = await CreateSweepTarget(deadPosition, 0.3f, sweepLayer);
+            deadHealth.ApplyDamage(9999.0f);
+
+            hitbox.ActivateSweep(damage);
+            var invulnerableAccepted = hitbox.SweepSegment(
+                invulnerablePosition, invulnerablePosition, invulnerablePosition, invulnerablePosition, 0.5f);
+            var friendlyAccepted = hitbox.SweepSegment(
+                friendlyPosition, friendlyPosition, friendlyPosition, friendlyPosition, 0.5f);
+            var deadAccepted = hitbox.SweepSegment(deadPosition, deadPosition, deadPosition, deadPosition, 0.5f);
+
+            Require(invulnerableAccepted == 0, "An invulnerable target was accepted by the sweep resolver.");
+            Require(friendlyAccepted == 0, "A friendly-faction target was accepted by the sweep resolver.");
+            Require(deadAccepted == 0, "A dead target was accepted by the sweep resolver.");
+            Require(hitbox.SuccessfulHitCount == 0, "A rejected target incremented SuccessfulHitCount.");
+            Require(Mathf.IsEqualApprox(invulnerableHealth.CurrentHealth, invulnerableHealth.MaxHealth) &&
+                Mathf.IsEqualApprox(friendlyHealth.CurrentHealth, friendlyHealth.MaxHealth),
+                "A rejected target still took damage.");
+
+            invulnerableTarget.QueueFree();
+            friendlyTarget.QueueFree();
+            deadTarget.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // Non-Hurtbox collision results are ignored without error.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var plainArea = new Area3D
+            {
+                Position = new Vector3(12.0f, 0.0f, 0.0f),
+                CollisionLayer = sweepLayer,
+                CollisionMask = 0,
+                Monitoring = false,
+            };
+            plainArea.AddChild(new CollisionShape3D { Shape = new SphereShape3D { Radius = 0.3f } });
+            AddChild(plainArea);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            hitbox.ActivateSweep(damage);
+            var accepted = hitbox.SweepSegment(
+                plainArea.Position, plainArea.Position, plainArea.Position, plainArea.Position, radius: 0.5f);
+
+            Require(accepted == 0, "A non-Hurtbox collision result was incorrectly accepted as a hit.");
+
+            plainArea.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        // End boundary sweeps the final segment: a target reachable only by
+        // the closing call (made while still active, before Deactivate) is
+        // still hit, and a query after Deactivate no longer hits anything.
+        {
+            var hitbox = new Hitbox3D { CollisionMask = sweepLayer };
+            AddChild(hitbox);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+            var finalTargetPosition = new Vector3(14.0f, 0.0f, 2.0f);
+            var (finalTarget, finalHealth, _) =
+                await CreateSweepTarget(finalTargetPosition, 0.3f, sweepLayer);
+            var (postDeactivateTarget, postDeactivateHealth, _) =
+                await CreateSweepTarget(new Vector3(20.0f, 0.0f, 0.0f), 0.3f, sweepLayer);
+
+            hitbox.ActivateSweep(damage);
+            var midFlight = hitbox.SweepSegment(
+                new Vector3(14.0f, 0.0f, -2.0f),
+                new Vector3(14.0f, 0.0f, -2.0f),
+                new Vector3(14.0f, 0.0f, 0.0f),
+                new Vector3(14.0f, 0.0f, 0.0f),
+                radius: 0.25f);
+            Require(midFlight == 0,
+                "An earlier in-flight sample unexpectedly reached the final-segment target.");
+
+            var finalSegment = hitbox.SweepSegment(
+                new Vector3(14.0f, 0.0f, 0.0f),
+                new Vector3(14.0f, 0.0f, 0.0f),
+                finalTargetPosition,
+                finalTargetPosition,
+                radius: 0.25f);
+            Require(finalSegment == 1,
+                $"The End boundary's closing sweep did not reach the final-segment target ({finalSegment}).");
+            Require(finalHealth.CurrentHealth < finalHealth.MaxHealth,
+                "The final segment swept at the End boundary missed its target.");
+
+            hitbox.Deactivate();
+            var afterDeactivate = hitbox.SweepSegment(
+                postDeactivateTarget.Position, postDeactivateTarget.Position,
+                postDeactivateTarget.Position, postDeactivateTarget.Position,
+                radius: 0.5f);
+            Require(afterDeactivate == 0, "A sweep query after Deactivate() still returned accepted hits.");
+            Require(Mathf.IsEqualApprox(postDeactivateHealth.CurrentHealth, postDeactivateHealth.MaxHealth),
+                "A sweep query after Deactivate() still applied damage.");
+
+            finalTarget.QueueFree();
+            postDeactivateTarget.QueueFree();
+            hitbox.QueueFree();
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    private async Task<(Node3D Target, HealthComponent Health, Hurtbox3D Hurtbox)> CreateSweepTarget(
+        Vector3 position, float shapeRadius, uint collisionLayer)
+    {
+        var target = new Node3D { Position = position };
+        var health = new HealthComponent { Name = "Health", MaxHealth = 100.0f };
+        var hurtbox = new Hurtbox3D
+        {
+            Name = "Hurtbox",
+            Faction = Faction.Enemy,
+            Monitoring = false,
+            CollisionLayer = collisionLayer,
+            CollisionMask = 0,
+        };
+        var shape = new CollisionShape3D { Shape = new SphereShape3D { Radius = shapeRadius } };
+        target.AddChild(health);
+        hurtbox.AddChild(shape);
+        target.AddChild(hurtbox);
+        AddChild(target);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        return (target, health, hurtbox);
     }
 
     private static void KillLivingEnemies(Node3D container)

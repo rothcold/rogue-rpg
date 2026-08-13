@@ -25,9 +25,7 @@ public partial class PlayerController : CharacterBody3D
     [Export] public float AttackDamage { get; set; } = 20.0f;
     [Export] public float AttackRange { get; set; } = 2.6f;
     [Export] public float AttackHalfAngleDegrees { get; set; } = 55.0f;
-    [Export] public float AttackWindupSeconds { get; set; } = 0.12f;
-    [Export] public float AttackActiveSeconds { get; set; } = 0.1f;
-    [Export] public float AttackRecoverySeconds { get; set; } = 0.28f;
+    [Export] public float MeleeSweepRadius { get; set; } = 0.35f;
     [Export] public float RollSpeed { get; set; } = 12.0f;
     [Export] public float RollDurationSeconds { get; set; } = 0.42f;
     [Export] public float RollCooldownSeconds { get; set; } = 0.75f;
@@ -35,6 +33,7 @@ public partial class PlayerController : CharacterBody3D
     private Camera3D _camera = null!;
     private Node3D _visualRoot = null!;
     private VisualStateDriver _visualState = null!;
+    private PlayerAnimationTree _animationTree = null!;
     private Node3D _attackVisual = null!;
     private InputDeviceManager _deviceManager = null!;
     private RunController _runController = null!;
@@ -62,12 +61,37 @@ public partial class PlayerController : CharacterBody3D
     private float _whirlDelayRemaining;
     private float _secondaryHitboxActiveRemaining;
     private uint _normalCollisionMask;
+    private ulong _sequenceToken;
+    private ulong _whirlDelaySequenceToken;
+    private ulong _activeMeleeGeneration;
+    private ulong _secondaryMeleeGeneration;
+    private MeleeAttackKind _activeMeleeKind;
+    private MeleeAttackWindowSpec? _activeMeleeSpec;
+    private MutationDefinition? _activeSequenceDefinition;
+    private bool _primaryBladeSweepActive;
+    private Vector3 _primarySweepPreviousBase;
+    private Vector3 _primarySweepPreviousTip;
+    private bool _secondaryBladeSweepActive;
+    private Vector3 _secondarySweepPreviousBase;
+    private Vector3 _secondarySweepPreviousTip;
+
+    private readonly int[] _meleeStageCounts =
+        new int[Enum.GetValues<MeleeAttackKind>().Length];
 
     public PlayerState State { get; private set; } = PlayerState.Move;
     public Vector3 LastAimDirection => _lastAimDirection;
     public MutationId SelectedMutation { get; private set; } = MutationId.None;
     internal int WhirlSecondPassCount { get; private set; }
     internal int AftershockTriggerCount { get; private set; }
+
+    /// <summary>Run-cumulative melee sequences started.</summary>
+    public int MeleeAttackStartCount { get; private set; }
+
+    /// <summary>Run-cumulative physics samples fed to the blade sweep.</summary>
+    public int BladeSweepSampleCount { get; private set; }
+
+    /// <summary>Run-cumulative stages started for one converted attack path.</summary>
+    public int GetMeleeStageCount(MeleeAttackKind kind) => _meleeStageCounts[(int)kind];
 
     internal static bool IsRollInvulnerableAt(float elapsedSeconds)
     {
@@ -94,6 +118,7 @@ public partial class PlayerController : CharacterBody3D
         _camera = GetNode<Camera3D>("../CameraRig/Camera3D");
         _visualRoot = GetNode<Node3D>("VisualRoot");
         _visualState = GetNode<VisualStateDriver>("VisualStateDriver");
+        _animationTree = GetNode<PlayerAnimationTree>("VisualRoot/AnimationTree");
         _attackVisual = GetNode<Node3D>("AttackVisual");
         _slashVisual = GetNode<Node3D>("AttackVisual/Slash");
         _pierceVisual = GetNode<Node3D>("AttackVisual/Pierce");
@@ -113,6 +138,8 @@ public partial class PlayerController : CharacterBody3D
         _health.HealthChanged += OnHealthChanged;
         _health.Died += OnDied;
         _attackHitbox.HitConfirmed += OnHitConfirmed;
+        _animationTree.MeleeBoundaryCrossed += OnMeleeBoundaryCrossed;
+        _animationTree.MeleePlaybackUnavailable += OnMeleePlaybackUnavailable;
         _normalCollisionMask = CollisionMask;
         _lastHealth = _health.CurrentHealth;
         UpdateHealthHud(_health.CurrentHealth, _health.MaxHealth);
@@ -121,8 +148,21 @@ public partial class PlayerController : CharacterBody3D
         _visualState.SetState("idle", true);
     }
 
+    public override void _ExitTree()
+    {
+        _animationTree.MeleeBoundaryCrossed -= OnMeleeBoundaryCrossed;
+        _animationTree.MeleePlaybackUnavailable -= OnMeleePlaybackUnavailable;
+        CancelActiveMeleeSequence();
+    }
+
     public void SetMutation(MutationId id)
     {
+        CancelActiveMeleeSequence();
+        if (State is PlayerState.AttackWindup or PlayerState.AttackActive)
+        {
+            State = PlayerState.Move;
+            _visualState.SetState("idle", true);
+        }
         SelectedMutation = id;
         _selectedDefinition = Array.Find(_mutations, definition => definition.Id == id);
         UpdateMutationHud();
@@ -167,10 +207,10 @@ public partial class PlayerController : CharacterBody3D
                 ProcessAttackWindup(frameSeconds, moveDirection);
                 break;
             case PlayerState.AttackActive:
-                ProcessTimedAttackState(frameSeconds, PlayerState.AttackRecovery, AttackRecoverySeconds);
+                ProcessAttackActive(frameSeconds);
                 break;
             case PlayerState.AttackRecovery:
-                ProcessTimedAttackState(frameSeconds, PlayerState.Move, 0.0f);
+                ProcessAttackRecovery(frameSeconds);
                 break;
             case PlayerState.Roll:
                 ProcessRoll(frameSeconds);
@@ -181,6 +221,7 @@ public partial class PlayerController : CharacterBody3D
         }
 
         ProcessMutationTimers(frameSeconds);
+        ProcessActiveSweeps();
     }
 
     internal bool BeginAttackForDirection(Vector3 direction)
@@ -192,8 +233,15 @@ public partial class PlayerController : CharacterBody3D
 
         _lastAimDirection = new Vector3(direction.X, 0.0f, direction.Z).Normalized();
         _attackDirection = _lastAimDirection;
-        State = PlayerState.AttackWindup;
-        _stateTime = AttackWindupSeconds;
+        CancelActiveMeleeSequence();
+        _activeSequenceDefinition = _selectedDefinition;
+        var kind = SelectedMutation switch
+        {
+            MutationId.Piercing => MeleeAttackKind.Piercing,
+            MutationId.WhirlingBlade => MeleeAttackKind.WhirlingFirst,
+            _ => MeleeAttackKind.Base,
+        };
+        BeginMeleeStage(kind);
         Velocity = Vector3.Zero;
         FaceVisual(_attackDirection);
         _visualState.SetState(
@@ -201,6 +249,23 @@ public partial class PlayerController : CharacterBody3D
             false);
         _presentation.PlayPlayerAttack(SelectedMutation == MutationId.Piercing);
         return true;
+    }
+
+    private void BeginMeleeStage(MeleeAttackKind kind)
+    {
+        var spec = MeleeAttackWindowSpecTable.ForKind(kind);
+        _activeMeleeKind = kind;
+        _activeMeleeSpec = spec;
+        MeleeAttackStartCount++;
+        _meleeStageCounts[(int)kind]++;
+        State = PlayerState.AttackWindup;
+        _activeMeleeGeneration = _animationTree.TryRequestMeleePlayback(spec, out var generation)
+            ? generation
+            : 0;
+        if (_activeMeleeGeneration == 0)
+        {
+            _stateTime = spec.BeginSeconds;
+        }
     }
 
     internal bool BeginRollForDirection(Vector3 direction)
@@ -212,8 +277,7 @@ public partial class PlayerController : CharacterBody3D
             return false;
         }
 
-        _attackHitbox.Deactivate();
-        _attackVisual.Visible = false;
+        CancelActiveMeleeSequence();
         _rollDirection = direction.LengthSquared() > 0.0001f
             ? new Vector3(direction.X, 0.0f, direction.Z).Normalized()
             : _lastAimDirection;
@@ -264,36 +328,38 @@ public partial class PlayerController : CharacterBody3D
             return;
         }
 
+        if (_activeMeleeGeneration != 0)
+        {
+            return;
+        }
+
         _stateTime -= delta;
         if (_stateTime > 0.0f)
         {
             return;
         }
 
-        State = PlayerState.AttackActive;
-        _stateTime = AttackActiveSeconds;
-        var damage = new DamageInfo(AttackDamage, Faction.Player, _attackDirection, 0.0f, "basic_slash");
-        if (SelectedMutation == MutationId.Piercing && _selectedDefinition is not null)
-        {
-            _attackHitbox.GlobalPosition = GlobalPosition + (_attackDirection * (_selectedDefinition.BoxLength * 0.5f));
-            _attackHitbox.ActivateBox(
-                damage,
-                GlobalPosition,
-                _attackDirection,
-                _selectedDefinition.BoxLength,
-                _selectedDefinition.BoxWidth);
-        }
-        else
-        {
-            _attackHitbox.GlobalPosition = GlobalPosition + (_attackDirection * (AttackRange * 0.5f));
-            _attackHitbox.Activate(damage, GlobalPosition, _attackDirection, AttackRange, AttackHalfAngleDegrees);
-        }
-        _attackVisual.GlobalPosition = _attackHitbox.GlobalPosition;
-        _attackVisual.LookAt(_attackVisual.GlobalPosition + _attackDirection, Vector3.Up);
-        ShowAttackVisual(SelectedMutation == MutationId.Piercing ? _pierceVisual : _slashVisual);
+        ActivateMeleeWindow();
     }
 
-    private void ProcessTimedAttackState(float delta, PlayerState nextState, float nextDuration)
+    private void ProcessAttackActive(float delta)
+    {
+        Velocity = Vector3.Zero;
+        if (_activeMeleeGeneration != 0)
+        {
+            return;
+        }
+
+        _stateTime -= delta;
+        if (_stateTime > 0.0f)
+        {
+            return;
+        }
+
+        EndMeleeWindow();
+    }
+
+    private void ProcessAttackRecovery(float delta)
     {
         Velocity = Vector3.Zero;
         _stateTime -= delta;
@@ -302,21 +368,225 @@ public partial class PlayerController : CharacterBody3D
             return;
         }
 
-        if (State == PlayerState.AttackActive)
+        // Recovery ending invalidates a whirl delay that has not fired yet
+        // (a stage that never started), but it must not abort a second pass
+        // already in flight: its own generation completes independently of
+        // the primary sequence's State, which has already moved on to Move.
+        _sequenceToken++;
+        State = PlayerState.Move;
+        _visualState.SetState("idle", true);
+    }
+
+    private void ActivateMeleeWindow()
+    {
+        State = PlayerState.AttackActive;
+        var spec = _activeMeleeSpec!;
+        _stateTime = _activeMeleeGeneration != 0 ? 0.0f : spec.EndSeconds - spec.BeginSeconds;
+        var damage = new DamageInfo(AttackDamage, Faction.Player, _attackDirection, 0.0f, "basic_slash");
+
+        if (_activeMeleeGeneration != 0 &&
+            _visualState.TryResolveBladeSockets(spec.BladeSockets, out var bladeBase, out var bladeTip))
+        {
+            _attackHitbox.ActivateSweep(damage);
+            _primaryBladeSweepActive = true;
+            _primarySweepPreviousBase = bladeBase!.GlobalPosition;
+            _primarySweepPreviousTip = bladeTip!.GlobalPosition;
+            _attackVisual.GlobalPosition = _primarySweepPreviousTip;
+        }
+        else
+        {
+            _primaryBladeSweepActive = false;
+            if (_activeMeleeKind == MeleeAttackKind.Piercing && _activeSequenceDefinition is not null)
+            {
+                _attackHitbox.GlobalPosition =
+                    GlobalPosition + (_attackDirection * (_activeSequenceDefinition.BoxLength * 0.5f));
+                _attackHitbox.ActivateBox(
+                    damage,
+                    GlobalPosition,
+                    _attackDirection,
+                    _activeSequenceDefinition.BoxLength,
+                    _activeSequenceDefinition.BoxWidth);
+            }
+            else
+            {
+                _attackHitbox.GlobalPosition = GlobalPosition + (_attackDirection * (AttackRange * 0.5f));
+                _attackHitbox.Activate(
+                    damage, GlobalPosition, _attackDirection, AttackRange, AttackHalfAngleDegrees);
+            }
+            _attackVisual.GlobalPosition = _attackHitbox.GlobalPosition;
+        }
+
+        _attackVisual.LookAt(_attackVisual.GlobalPosition + _attackDirection, Vector3.Up);
+        ShowAttackVisual(_activeMeleeKind == MeleeAttackKind.Piercing ? _pierceVisual : _slashVisual);
+    }
+
+    private void EndMeleeWindow()
+    {
+        EndPrimarySweepIfActive();
+        _attackHitbox.Deactivate();
+        _attackVisual.Visible = false;
+        if (_activeMeleeKind == MeleeAttackKind.WhirlingFirst && _activeSequenceDefinition is not null)
+        {
+            _whirlDelayRemaining = _activeSequenceDefinition.SecondaryDelaySeconds;
+            _whirlDelaySequenceToken = _sequenceToken;
+        }
+
+        State = PlayerState.AttackRecovery;
+        _stateTime = _activeMeleeSpec?.RecoverySeconds ?? 0.0f;
+        _activeMeleeGeneration = 0;
+    }
+
+    private void CancelActiveMeleeSequence()
+    {
+        _sequenceToken++;
+        _whirlDelayRemaining = 0.0f;
+        _primaryBladeSweepActive = false;
+        _secondaryBladeSweepActive = false;
+        if (_activeMeleeGeneration != 0)
+        {
+            _animationTree.CancelMeleePlayback(_activeMeleeGeneration);
+            _activeMeleeGeneration = 0;
+        }
+        if (_secondaryMeleeGeneration != 0)
+        {
+            _animationTree.CancelMeleePlayback(_secondaryMeleeGeneration);
+            _secondaryMeleeGeneration = 0;
+        }
+        _attackHitbox.Deactivate();
+        _attackVisual.Visible = false;
+    }
+
+    private void ProcessActiveSweeps()
+    {
+        if (_primaryBladeSweepActive)
+        {
+            SampleAndSweepPrimary();
+        }
+        if (_secondaryBladeSweepActive)
+        {
+            SampleAndSweepSecondary();
+        }
+    }
+
+    private void SampleAndSweepPrimary()
+    {
+        var spec = _activeMeleeSpec;
+        if (spec is null ||
+            !_visualState.TryResolveBladeSockets(spec.BladeSockets, out var bladeBase, out var bladeTip))
+        {
+            // Socket disappeared mid-sweep: close immediately rather than
+            // switching to the static collision model mid-window.
+            _attackHitbox.Deactivate();
+            _attackVisual.Visible = false;
+            _primaryBladeSweepActive = false;
+            return;
+        }
+
+        var currentBase = bladeBase!.GlobalPosition;
+        var currentTip = bladeTip!.GlobalPosition;
+        BladeSweepSampleCount++;
+        _attackHitbox.SweepSegment(
+            _primarySweepPreviousBase, _primarySweepPreviousTip, currentBase, currentTip, MeleeSweepRadius);
+        _primarySweepPreviousBase = currentBase;
+        _primarySweepPreviousTip = currentTip;
+    }
+
+    private void SampleAndSweepSecondary()
+    {
+        if (!_visualState.TryResolveBladeSockets(
+                MeleeBladeSocketSet.Whirling, out var bladeBase, out var bladeTip))
         {
             _attackHitbox.Deactivate();
             _attackVisual.Visible = false;
-            if (SelectedMutation == MutationId.WhirlingBlade && _selectedDefinition is not null)
-            {
-                _whirlDelayRemaining = _selectedDefinition.SecondaryDelaySeconds;
-            }
+            _secondaryBladeSweepActive = false;
+            return;
         }
 
-        State = nextState;
-        _stateTime = nextDuration;
-        if (nextState == PlayerState.Move)
+        var currentBase = bladeBase!.GlobalPosition;
+        var currentTip = bladeTip!.GlobalPosition;
+        BladeSweepSampleCount++;
+        _attackHitbox.SweepSegment(
+            _secondarySweepPreviousBase, _secondarySweepPreviousTip, currentBase, currentTip, MeleeSweepRadius);
+        _secondarySweepPreviousBase = currentBase;
+        _secondarySweepPreviousTip = currentTip;
+    }
+
+    private void EndPrimarySweepIfActive()
+    {
+        if (!_primaryBladeSweepActive)
         {
-            _visualState.SetState("idle", true);
+            return;
+        }
+
+        SampleAndSweepPrimary();
+        _primaryBladeSweepActive = false;
+    }
+
+    private void CloseSecondaryHitbox()
+    {
+        if (_secondaryBladeSweepActive)
+        {
+            SampleAndSweepSecondary();
+            _secondaryBladeSweepActive = false;
+        }
+
+        _attackHitbox.Deactivate();
+        _attackVisual.Visible = false;
+    }
+
+    private void OnMeleeBoundaryCrossed(MeleeBoundaryEvent evt)
+    {
+        if (evt.Generation != 0 && evt.Generation == _activeMeleeGeneration && evt.Kind == _activeMeleeKind)
+        {
+            if (evt.Boundary == MeleeBoundaryType.Begin && State == PlayerState.AttackWindup)
+            {
+                ActivateMeleeWindow();
+            }
+            else if (evt.Boundary == MeleeBoundaryType.End && State == PlayerState.AttackActive)
+            {
+                EndMeleeWindow();
+            }
+            return;
+        }
+
+        if (evt.Generation != 0 && evt.Generation == _secondaryMeleeGeneration &&
+            evt.Kind == MeleeAttackKind.WhirlingSecond)
+        {
+            if (evt.Boundary == MeleeBoundaryType.Begin)
+            {
+                if (_activeSequenceDefinition is not null)
+                {
+                    ActivateWhirlSecondHitbox(_activeSequenceDefinition);
+                }
+            }
+            else
+            {
+                CloseSecondaryHitbox();
+                _secondaryMeleeGeneration = 0;
+            }
+        }
+    }
+
+    private void OnMeleePlaybackUnavailable(ulong generation)
+    {
+        if (generation != 0 && generation == _activeMeleeGeneration)
+        {
+            _activeMeleeGeneration = 0;
+            if (State == PlayerState.AttackWindup)
+            {
+                ActivateMeleeWindow();
+            }
+            else if (State == PlayerState.AttackActive)
+            {
+                EndMeleeWindow();
+            }
+            return;
+        }
+
+        if (generation != 0 && generation == _secondaryMeleeGeneration)
+        {
+            _secondaryMeleeGeneration = 0;
+            CloseSecondaryHitbox();
         }
     }
 
@@ -381,8 +651,7 @@ public partial class PlayerController : CharacterBody3D
         UpdateHealthHud(currentHealth, maxHealth);
         if (currentHealth < _lastHealth && currentHealth > 0.0f && State != PlayerState.Roll)
         {
-            _attackHitbox.Deactivate();
-            _attackVisual.Visible = false;
+            CancelActiveMeleeSequence();
             State = PlayerState.Hurt;
             _stateTime = 0.15f;
             _visualState.SetState("hurt", false);
@@ -393,11 +662,10 @@ public partial class PlayerController : CharacterBody3D
 
     private void OnDied()
     {
+        CancelActiveMeleeSequence();
         State = PlayerState.Dead;
         Velocity = Vector3.Zero;
         _hurtbox.IsInvulnerable = false;
-        _attackHitbox.Deactivate();
-        _attackVisual.Visible = false;
         _visualRoot.Visible = true;
         _visualState.SetState("death", false);
         _presentation.PlayPlayerHurt();
@@ -425,7 +693,11 @@ public partial class PlayerController : CharacterBody3D
             _whirlDelayRemaining -= delta;
             if (_whirlDelayRemaining <= 0.0f)
             {
-                FireWhirlSecondPass();
+                _whirlDelayRemaining = 0.0f;
+                if (_whirlDelaySequenceToken == _sequenceToken)
+                {
+                    FireWhirlSecondPass();
+                }
             }
         }
 
@@ -434,30 +706,60 @@ public partial class PlayerController : CharacterBody3D
             _secondaryHitboxActiveRemaining -= delta;
             if (_secondaryHitboxActiveRemaining <= 0.0f)
             {
-                _attackHitbox.Deactivate();
-                _attackVisual.Visible = false;
+                CloseSecondaryHitbox();
             }
         }
     }
 
     private void FireWhirlSecondPass()
     {
-        _whirlDelayRemaining = 0.0f;
-        if (_selectedDefinition is null)
+        var definition = _activeSequenceDefinition;
+        if (definition is null)
         {
             return;
         }
 
+        var spec = MeleeAttackWindowSpecTable.ForKind(MeleeAttackKind.WhirlingSecond);
+        _meleeStageCounts[(int)MeleeAttackKind.WhirlingSecond]++;
+        if (_animationTree.TryRequestMeleePlayback(spec, out var generation))
+        {
+            _secondaryMeleeGeneration = generation;
+        }
+        else
+        {
+            _secondaryMeleeGeneration = 0;
+            ActivateWhirlSecondHitbox(definition);
+            _secondaryHitboxActiveRemaining = spec.EndSeconds - spec.BeginSeconds;
+        }
+    }
+
+    private void ActivateWhirlSecondHitbox(MutationDefinition definition)
+    {
         var damage = new DamageInfo(
-            AttackDamage * _selectedDefinition.DamageMultiplier,
+            AttackDamage * definition.DamageMultiplier,
             Faction.Player,
             _attackDirection,
             0.0f,
             "whirl_second_pass");
-        _attackHitbox.GlobalPosition = GlobalPosition + (_attackDirection * (AttackRange * 0.5f));
-        _attackHitbox.Activate(damage, GlobalPosition, _attackDirection, AttackRange, AttackHalfAngleDegrees);
-        _secondaryHitboxActiveRemaining = _selectedDefinition.EffectDurationSeconds;
-        _attackVisual.GlobalPosition = _attackHitbox.GlobalPosition;
+
+        if (_secondaryMeleeGeneration != 0 &&
+            _visualState.TryResolveBladeSockets(
+                MeleeBladeSocketSet.Whirling, out var bladeBase, out var bladeTip))
+        {
+            _attackHitbox.ActivateSweep(damage);
+            _secondaryBladeSweepActive = true;
+            _secondarySweepPreviousBase = bladeBase!.GlobalPosition;
+            _secondarySweepPreviousTip = bladeTip!.GlobalPosition;
+            _attackVisual.GlobalPosition = _secondarySweepPreviousTip;
+        }
+        else
+        {
+            _secondaryBladeSweepActive = false;
+            _attackHitbox.GlobalPosition = GlobalPosition + (_attackDirection * (AttackRange * 0.5f));
+            _attackHitbox.Activate(damage, GlobalPosition, _attackDirection, AttackRange, AttackHalfAngleDegrees);
+            _attackVisual.GlobalPosition = _attackHitbox.GlobalPosition;
+        }
+
         _attackVisual.LookAt(_attackVisual.GlobalPosition + _attackDirection, Vector3.Up);
         ShowAttackVisual(_slashVisual);
         _visualState.PlayOneShot("whirl_second_hit");

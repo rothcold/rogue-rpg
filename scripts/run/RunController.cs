@@ -26,6 +26,7 @@ public enum PauseReason
     Manual = 1 << 0,
     FocusLost = 1 << 1,
     Mutation = 1 << 2,
+    HitStop = 1 << 3,
 }
 
 public enum RunFailureCode
@@ -55,6 +56,7 @@ internal enum PendingRunRequest
     ShowResults = 1 << 10,
     Restart = 1 << 11,
     Abandon = 1 << 12,
+    HitStopRequested = 1 << 13,
 }
 
 public partial class RunController : Node
@@ -136,12 +138,21 @@ public partial class RunController : Node
     private Node3D? _navSafePad;
     private bool _navigationCheckActive;
     private int _navigationCheckFrames;
+    private double _hitStopDeadline;
+    private double _pendingHitStopDurationSeconds;
 
     [Export] public bool ValidateOnReady { get; set; } = true;
     [Export] public bool LogFailures { get; set; } = true;
     [Export] public Godot.Collections.Array<NodePath> RequiredNodePaths { get; set; } = [];
     [Export] public Godot.Collections.Array<string> RequiredInputActions { get; set; } = [];
     [Export] public Godot.Collections.Array<string> RequiredResourcePaths { get; set; } = [];
+
+    /// <summary>
+    /// Unscaled monotonic time source for hit-stop deadlines. Swappable in
+    /// tests so expiry is deterministic instead of depending on real
+    /// wall-clock or physics-frame timing.
+    /// </summary>
+    internal Func<double> MonotonicSecondsProvider { get; set; } = () => Time.GetTicksUsec() / 1_000_000.0;
 
     public RunPhase CurrentPhase { get; private set; } = RunPhase.Boot;
     public PauseReason ActivePauseReasons { get; private set; }
@@ -172,6 +183,12 @@ public partial class RunController : Node
 
     public override void _PhysicsProcess(double delta)
     {
+        if (ActivePauseReasons.HasFlag(PauseReason.HitStop) &&
+            MonotonicSecondsProvider() >= _hitStopDeadline)
+        {
+            SetPauseReason(PauseReason.HitStop, false);
+        }
+
         var frame = Engine.GetPhysicsFrames();
         var eligible = TakeEligibleRequests(frame);
         if (eligible != PendingRunRequest.None)
@@ -238,6 +255,8 @@ public partial class RunController : Node
 
     public override void _ExitTree()
     {
+        _hitStopDeadline = 0.0;
+        _pendingHitStopDurationSeconds = 0.0;
         if (GetTree() is { } tree)
         {
             tree.Paused = false;
@@ -254,6 +273,22 @@ public partial class RunController : Node
     public void RequestPauseToggle() => QueueRequest(PendingRunRequest.PauseToggle);
     public void RequestRestart() => QueueRequest(PendingRunRequest.Restart);
     public void RequestAbandon() => QueueRequest(PendingRunRequest.Abandon);
+
+    /// <summary>
+    /// Queues a hit-stop pause so it takes effect after the current physics
+    /// tick's combat processing finishes, not mid-tick. Overlapping requests
+    /// extend the deadline; they never shorten it or stack additively.
+    /// </summary>
+    public void RequestHitStop(double durationSeconds)
+    {
+        if (durationSeconds <= 0.0)
+        {
+            return;
+        }
+
+        _pendingHitStopDurationSeconds = Math.Max(_pendingHitStopDurationSeconds, durationSeconds);
+        QueueRequest(PendingRunRequest.HitStopRequested);
+    }
 
     public void RequestFocusChanged(bool focusLost)
     {
@@ -282,6 +317,8 @@ public partial class RunController : Node
         CurrentFailure = code;
         _pending.Clear();
         ActivePauseReasons = PauseReason.None;
+        _hitStopDeadline = 0.0;
+        _pendingHitStopDurationSeconds = 0.0;
         CurrentPhase = RunPhase.Failed;
         TransitionCount++;
         ApplyPauseState();
@@ -459,6 +496,13 @@ public partial class RunController : Node
                 PauseReason.Manual,
                 !ActivePauseReasons.HasFlag(PauseReason.Manual));
         }
+        if (requests.HasFlag(PendingRunRequest.HitStopRequested))
+        {
+            var newDeadline = MonotonicSecondsProvider() + _pendingHitStopDurationSeconds;
+            _hitStopDeadline = Math.Max(_hitStopDeadline, newDeadline);
+            _pendingHitStopDurationSeconds = 0.0;
+            SetPauseReason(PauseReason.HitStop, true);
+        }
     }
 
     private void CommitPhase(RunPhase nextPhase)
@@ -479,6 +523,8 @@ public partial class RunController : Node
         {
             _pending.Clear();
             ActivePauseReasons = PauseReason.None;
+            _hitStopDeadline = 0.0;
+            _pendingHitStopDurationSeconds = 0.0;
             ApplyPauseState();
         }
 
@@ -495,6 +541,8 @@ public partial class RunController : Node
         _reloadCommitted = true;
         _pending.Clear();
         ActivePauseReasons = PauseReason.None;
+        _hitStopDeadline = 0.0;
+        _pendingHitStopDurationSeconds = 0.0;
         GetTree().Paused = false;
         CallDeferred(MethodName.ReloadCurrentScene);
     }

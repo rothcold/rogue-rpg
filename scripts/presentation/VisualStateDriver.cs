@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using ShiftingArena.Actors.Player;
 
 namespace ShiftingArena.Presentation;
 
@@ -28,6 +29,14 @@ public partial class VisualStateDriver : Node
 
     [Export] public NodePath VisualRootPath { get; set; } = new("../VisualRoot");
     [Export] public NodePath AnimationTreePath { get; set; } = new("../VisualRoot/AnimationTree");
+    [Export] public NodePath WeaponBaseSocketPath { get; set; } =
+        new("../VisualRoot/WeaponBaseSocket");
+    [Export] public NodePath WeaponTipSocketPath { get; set; } =
+        new("../VisualRoot/WeaponTipSocket");
+    [Export] public NodePath WhirlingBaseSocketPath { get; set; } =
+        new("../VisualRoot/WhirlingBaseSocket");
+    [Export] public NodePath WhirlingTipSocketPath { get; set; } =
+        new("../VisualRoot/WhirlingTipSocket");
     [Export] public StringName StateRequestParameter { get; set; } = DefaultStateRequestParameter;
     [Export] public StringName MoveSpeedParameter { get; set; } = DefaultMoveSpeedParameter;
     [Export] public StringName MoveBlendParameter { get; set; } = DefaultMoveBlendParameter;
@@ -48,12 +57,20 @@ public partial class VisualStateDriver : Node
     public float NormalizedMoveSpeed { get; private set; }
     public Vector2 MoveBlend { get; private set; }
     public float HitFlashStrength { get; private set; }
+    internal int MissingPrimaryBladeSocketPairFallbackCount =>
+        _missingPrimaryBladeSocketPairFallbackCount;
+    internal int MissingWhirlingBladeSocketPairFallbackCount =>
+        _missingWhirlingBladeSocketPairFallbackCount;
 
     private Node3D? _visualRoot;
     private AnimationTree? _animationTree;
     private Tween? _hitFlashTween;
     private StandardMaterial3D? _silhouetteMaterial;
     private readonly HashSet<StringName> _animationProperties = [];
+    private bool _warnedMissingPrimaryBladeSocketPair;
+    private bool _warnedMissingWhirlingBladeSocketPair;
+    private int _missingPrimaryBladeSocketPairFallbackCount;
+    private int _missingWhirlingBladeSocketPairFallbackCount;
 
     public override void _Ready()
     {
@@ -156,6 +173,44 @@ public partial class VisualStateDriver : Node
         TrySetAnimationParameter(HitReactionRequestParameter, 1);
     }
 
+    internal bool TryResolvePrimaryBladeSockets(
+        out Node3D? bladeBase,
+        out Node3D? bladeTip)
+    {
+        return TryResolveBladeSockets(
+            WeaponBaseSocketPath,
+            WeaponTipSocketPath,
+            ref _warnedMissingPrimaryBladeSocketPair,
+            ref _missingPrimaryBladeSocketPairFallbackCount,
+            "primary",
+            out bladeBase,
+            out bladeTip);
+    }
+
+    internal bool TryResolveWhirlingBladeSockets(
+        out Node3D? bladeBase,
+        out Node3D? bladeTip)
+    {
+        return TryResolveBladeSockets(
+            WhirlingBaseSocketPath,
+            WhirlingTipSocketPath,
+            ref _warnedMissingWhirlingBladeSocketPair,
+            ref _missingWhirlingBladeSocketPairFallbackCount,
+            "Whirling",
+            out bladeBase,
+            out bladeTip);
+    }
+
+    internal bool TryResolveBladeSockets(
+        MeleeBladeSocketSet socketSet,
+        out Node3D? bladeBase,
+        out Node3D? bladeTip)
+    {
+        return socketSet == MeleeBladeSocketSet.Whirling
+            ? TryResolveWhirlingBladeSockets(out bladeBase, out bladeTip)
+            : TryResolvePrimaryBladeSockets(out bladeBase, out bladeTip);
+    }
+
     internal static Vector2 CalculateDirectionalBlend(
         Vector3 worldMoveDirection,
         Vector3 worldFacingDirection)
@@ -175,6 +230,35 @@ public partial class VisualStateDriver : Node
     {
         value.Y = 0.0f;
         return value.LengthSquared() > 0.0001f ? value.Normalized() : Vector3.Zero;
+    }
+
+    private bool TryResolveBladeSockets(
+        NodePath basePath,
+        NodePath tipPath,
+        ref bool warned,
+        ref int fallbackCount,
+        string bladeName,
+        out Node3D? bladeBase,
+        out Node3D? bladeTip)
+    {
+        bladeBase = GetNodeOrNull<Node3D>(basePath);
+        bladeTip = GetNodeOrNull<Node3D>(tipPath);
+        if (bladeBase is not null && bladeTip is not null)
+        {
+            bladeBase.ForceUpdateTransform();
+            bladeTip.ForceUpdateTransform();
+            return true;
+        }
+
+        if (!warned)
+        {
+            warned = true;
+            fallbackCount++;
+            GD.PushWarning(
+                $"{Name} is missing the {bladeName} blade base/tip socket pair; " +
+                "melee uses the static hitbox fallback.");
+        }
+        return false;
     }
 
     private void SetHitFlashStrength(float value)

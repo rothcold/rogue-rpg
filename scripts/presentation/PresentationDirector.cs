@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using ShiftingArena.Cameras;
+using ShiftingArena.Combat;
 using ShiftingArena.Enemies;
 using ShiftingArena.Run;
 
@@ -11,9 +12,15 @@ public partial class PresentationDirector : Node
 {
     private const int MixRate = 22050;
 
+    [Export] public float HitStopSeconds { get; set; } = 0.05f;
+    [Export] public float HitImpactStrength { get; set; } = 0.05f;
+    [Export] public float HitImpactSeconds { get; set; } = 0.08f;
+
     private readonly Dictionary<string, AudioStreamWav> _tones = new();
+    private readonly List<Vector3> _pendingHitAnchors = new();
     private RunController _runController = null!;
     private CameraRig3D _cameraRig = null!;
+    private Node3D _player = null!;
     private ColorRect _transitionOverlay = null!;
     private Label _transitionTitle = null!;
     private Label _transitionSubtitle = null!;
@@ -34,6 +41,9 @@ public partial class PresentationDirector : Node
 
     public string LastCue { get; private set; } = string.Empty;
     public int CueCount { get; private set; }
+
+    /// <summary>Run-cumulative per-physics-tick hit feedback batches emitted.</summary>
+    public int FeedbackBatchCount { get; private set; }
     public bool BossPaletteActive { get; private set; }
     public bool BossHudVisible => _bossHud.Visible;
 
@@ -46,6 +56,8 @@ public partial class PresentationDirector : Node
     {
         _runController = GetNode<RunController>("../RunController");
         _cameraRig = GetNode<CameraRig3D>("../CameraRig");
+        _player = GetNode<Node3D>("../Player");
+        GetNode<Hitbox3D>("../Player/AttackHitbox").HitConfirmed += OnPlayerHitConfirmed;
         _transitionOverlay = GetNode<ColorRect>("../HUD/TransitionOverlay");
         _transitionTitle = GetNode<Label>("../HUD/TransitionOverlay/Title");
         _transitionSubtitle = GetNode<Label>("../HUD/TransitionOverlay/Subtitle");
@@ -104,8 +116,18 @@ public partial class PresentationDirector : Node
         UpdateBossHud();
     }
 
+    public override void _PhysicsProcess(double delta)
+    {
+        FlushPendingHitBatch();
+    }
+
     public override void _ExitTree()
     {
+        if (GetNodeOrNull<Hitbox3D>("../Player/AttackHitbox") is { } attackHitbox)
+        {
+            attackHitbox.HitConfirmed -= OnPlayerHitConfirmed;
+        }
+        _pendingHitAnchors.Clear();
         foreach (var player in _audioPlayers)
         {
             player.Stop();
@@ -158,11 +180,57 @@ public partial class PresentationDirector : Node
         _cameraRig.RequestShake(0.24f, 0.16f);
     }
 
+    /// <summary>
+    /// Kept only so <c>PlayerController.OnHitConfirmed</c>'s existing
+    /// no-argument call site keeps compiling. Player hit confirmation is
+    /// driven entirely by the direct <c>AttackHitbox.HitConfirmed</c>
+    /// subscription below, which batches same-tick hits (with their real
+    /// anchors) into exactly one audio/flash/camera/hit-stop response
+    /// instead of firing once per accepted target.
+    /// </summary>
     public void PlayHitConfirm()
     {
+    }
+
+    private void OnPlayerHitConfirmed(string tag, Vector3 position)
+    {
+        _pendingHitAnchors.Add(position);
+    }
+
+    /// <summary>
+    /// Emits exactly one audio/flash/camera-impulse/hit-stop response for
+    /// every hit accepted since the last flush, regardless of how many
+    /// targets were hit in that physics tick. Runs one tick after the hits
+    /// it batches so it sees every same-tick <c>HitConfirmed</c> signal
+    /// before deciding the batch is complete.
+    /// </summary>
+    private void FlushPendingHitBatch()
+    {
+        if (_pendingHitAnchors.Count == 0)
+        {
+            return;
+        }
+
+        var average = Vector3.Zero;
+        foreach (var anchor in _pendingHitAnchors)
+        {
+            average += anchor;
+        }
+        average /= _pendingHitAnchors.Count;
+        _pendingHitAnchors.Clear();
+        FeedbackBatchCount++;
+
         PlayCue("hit_confirm", 760.0f, 420.0f, 0.06f, -10.0f);
         Flash(new Color(1.0f, 0.82f, 0.32f), 0.06f);
+
+        var planarOffset = average - _player.GlobalPosition;
+        planarOffset.Y = 0.0f;
+        var impactDirection = planarOffset.LengthSquared() > 0.0001f
+            ? -planarOffset.Normalized()
+            : Vector3.Zero;
+        _cameraRig.RequestImpact(impactDirection, HitImpactStrength, HitImpactSeconds);
         _cameraRig.RequestShake(0.07f, 0.05f);
+        _runController.RequestHitStop(HitStopSeconds);
     }
 
     public void PlayEnemyWindup(bool ranged, bool boss)

@@ -8,6 +8,7 @@ using ShiftingArena.Actors.Player;
 using ShiftingArena.Combat;
 using ShiftingArena.Encounters;
 using ShiftingArena.Enemies;
+using ShiftingArena.Presentation;
 using ShiftingArena.Run;
 using ShiftingArena.Ui;
 
@@ -19,6 +20,16 @@ public partial class T8PerformanceSmoke : Node
     private const double CpuBudgetMilliseconds = 12.0;
     private const double GpuBudgetMilliseconds = 12.0;
     private const double TransitionFrameBudgetMilliseconds = 33.3;
+
+    /// <summary>
+    /// Bounded synthetic query fixture size. Matches
+    /// <see cref="Hitbox3D.MaximumQueryResults"/> so the worst case the
+    /// resolver can return is actually measured.
+    /// </summary>
+    private const int SyntheticHurtboxCount = 32;
+
+    /// <summary>Queries issued per blade sweep sample (base, middle, tip).</summary>
+    private const int QueriesPerSweepSample = 3;
 
     private readonly List<double> _combatCpuMilliseconds = [];
     private readonly List<double> _combatGpuMilliseconds = [];
@@ -44,6 +55,21 @@ public partial class T8PerformanceSmoke : Node
     private double _transitionSamplingUntilSeconds = -1.0;
     private ulong _previousFrameUsec;
     private string _screenshotDirectory = string.Empty;
+
+    private PlayerController _player = null!;
+    private Hitbox3D _playerHitbox = null!;
+    private PresentationDirector _presentation = null!;
+    private readonly List<(Node3D Target, HealthComponent Health)> _controlledTargets = [];
+    private BoneAttachment3D _weaponBaseSocket = null!;
+    private BoneAttachment3D _weaponTipSocket = null!;
+    private Vector3 _recordedMidBladeOffset;
+    private Vector3 _recordedTipOffset;
+    private float _recordedBestReach;
+    private int _attacksRequested;
+    private bool _syntheticFixtureRan;
+    private int _syntheticFixtureQueries;
+    private int _syntheticFixtureColliders;
+    private double _syntheticFixtureMaxMilliseconds;
 
     public override async void _Ready()
     {
@@ -85,6 +111,18 @@ public partial class T8PerformanceSmoke : Node
         var enemies = GetNode<Node3D>("../EnemyContainer");
         GetNode<Hurtbox3D>("../Player/Hurtbox").IsInvulnerable = true;
 
+        _player = GetNode<PlayerController>("../Player");
+        _playerHitbox = _player.GetNode<Hitbox3D>("AttackHitbox");
+        _presentation = GetNode<PresentationDirector>("../PresentationDirector");
+        _weaponBaseSocket = GetNode<BoneAttachment3D>("../Player/VisualRoot/WeaponBaseSocket");
+        _weaponTipSocket = GetNode<BoneAttachment3D>("../Player/VisualRoot/WeaponTipSocket");
+
+        // Hit-stop is functionally covered by the unit suite. Here it must be
+        // off: a route that spends measured frames paused would report a
+        // flattering frame time it never actually achieved under load.
+        _presentation.HitStopSeconds = 0.0f;
+        CreateControlledTargets();
+
         controller.RequestStart();
         var startedUsec = Time.GetTicksUsec();
         _previousFrameUsec = startedUsec;
@@ -99,11 +137,18 @@ public partial class T8PerformanceSmoke : Node
             {
                 controller.SetPauseReason(PauseReason.FocusLost, false);
             }
+            if (controller.ActivePauseReasons.HasFlag(PauseReason.HitStop))
+            {
+                controller.SetPauseReason(PauseReason.HitStop, false);
+            }
             var elapsed = ElapsedSeconds(startedUsec);
+            RecordBladeGeometry();
             SampleFrame(controller.CurrentPhase, elapsed);
             DriveRoute(controller, encounter, enemies, elapsed);
+            DriveMeleeAttacks(controller);
         }
 
+        await RunSyntheticQueryFixture();
         ValidateAndReport(durationSeconds);
         GetTree().Quit(0);
     }
@@ -180,6 +225,177 @@ public partial class T8PerformanceSmoke : Node
                 }
                 break;
         }
+    }
+
+    /// <summary>
+    /// Two high-health targets parked inside the player's blade path. They
+    /// never die, so every attack in the route resolves real collision work
+    /// against real hurtboxes instead of sweeping empty space.
+    /// </summary>
+    private void CreateControlledTargets()
+    {
+        for (var index = 0; index < 2; index++)
+        {
+            var target = new Node3D();
+            var health = new HealthComponent { Name = "Health", MaxHealth = 1_000_000.0f };
+            var hurtbox = new Hurtbox3D
+            {
+                Name = "Hurtbox",
+                Faction = Faction.Enemy,
+                Monitoring = false,
+                CollisionLayer = 64,
+                CollisionMask = 0,
+            };
+            hurtbox.AddChild(new CollisionShape3D { Shape = new SphereShape3D { Radius = 0.7f } });
+            target.AddChild(health);
+            target.AddChild(hurtbox);
+            GetNode<Node3D>("../EnemyContainer").AddChild(target);
+            target.GlobalPosition = _player.GlobalPosition + (Vector3.Right * (1.4f + index));
+            _controlledTargets.Add((target, health));
+        }
+    }
+
+    /// <summary>
+    /// Learns where the primary blade actually travels by keeping the
+    /// farthest-reaching sample seen during any armed damage window. The
+    /// controlled targets are then parked on that observed path instead of a
+    /// guessed offset.
+    /// </summary>
+    private void RecordBladeGeometry()
+    {
+        // Calibration only. ForceUpdateTransform on the skeleton sockets is
+        // harness cost, not game cost, and this loop runs at uncapped render
+        // rate; leaving it on for the whole route would inflate the very CPU
+        // number the gate is measuring. A few attacks pin the geometry.
+        if (_attacksRequested > 4 || !_playerHitbox.IsActive)
+        {
+            return;
+        }
+
+        _weaponBaseSocket.ForceUpdateTransform();
+        _weaponTipSocket.ForceUpdateTransform();
+        var origin = _player.GlobalPosition;
+        var tipOffset = _weaponTipSocket.GlobalPosition - origin;
+        var planar = new Vector3(tipOffset.X, 0.0f, tipOffset.Z).Length();
+        if (planar <= _recordedBestReach)
+        {
+            return;
+        }
+
+        _recordedBestReach = planar;
+        _recordedTipOffset = tipOffset;
+        _recordedMidBladeOffset =
+            ((_weaponBaseSocket.GlobalPosition + _weaponTipSocket.GlobalPosition) * 0.5f) - origin;
+    }
+
+    /// <summary>
+    /// Cycles the three converted mutations so all four attack kinds
+    /// (base, Piercing, Whirling first, Whirling second) run under load.
+    /// </summary>
+    private void DriveMeleeAttacks(RunController controller)
+    {
+        if (controller.CurrentPhase is not (RunPhase.ActI or RunPhase.MiniBoss) ||
+            _player.State != PlayerController.PlayerState.Move)
+        {
+            return;
+        }
+
+        var mutation = (_attacksRequested % 3) switch
+        {
+            0 => MutationId.None,
+            1 => MutationId.Piercing,
+            _ => MutationId.WhirlingBlade,
+        };
+        if (_player.SelectedMutation != mutation)
+        {
+            _player.SetMutation(mutation);
+        }
+
+        // Re-anchor to the player's live position using the blade offsets
+        // observed on previous swings. The arena transition teleports the
+        // player to the safe pad, and the authored arc does not run straight
+        // down the attack axis, so a fixed guess would sweep past the targets.
+        if (_recordedBestReach > 0.0f)
+        {
+            var offsets = new[] { _recordedMidBladeOffset, _recordedTipOffset };
+            for (var index = 0; index < _controlledTargets.Count; index++)
+            {
+                var target = _controlledTargets[index].Target;
+                if (GodotObject.IsInstanceValid(target))
+                {
+                    target.GlobalPosition = _player.GlobalPosition + offsets[index];
+                }
+            }
+        }
+
+        if (_player.BeginAttackForDirection(Vector3.Right))
+        {
+            _attacksRequested++;
+        }
+    }
+
+    /// <summary>
+    /// Bounded worst-case query fixture: 32 synthetic hurtboxes packed inside
+    /// one capsule, swept repeatedly. This is a collision-cost probe only, so
+    /// it runs off to the side of the arena and never touches gameplay.
+    /// </summary>
+    private async Task RunSyntheticQueryFixture()
+    {
+        var origin = _player.GlobalPosition + (Vector3.Up * 200.0f);
+        var host = new Node3D();
+        GetNode<Node3D>("../EnemyContainer").AddChild(host);
+
+        for (var index = 0; index < SyntheticHurtboxCount; index++)
+        {
+            var target = new Node3D();
+            var health = new HealthComponent { Name = "Health", MaxHealth = 1_000_000.0f };
+            var hurtbox = new Hurtbox3D
+            {
+                Name = "Hurtbox",
+                Faction = Faction.Enemy,
+                Monitoring = false,
+                CollisionLayer = 64,
+                CollisionMask = 0,
+            };
+            hurtbox.AddChild(new CollisionShape3D { Shape = new SphereShape3D { Radius = 0.2f } });
+            target.AddChild(health);
+            target.AddChild(hurtbox);
+            host.AddChild(target);
+            var angle = index / (float)SyntheticHurtboxCount * Mathf.Tau;
+            target.GlobalPosition = origin + new Vector3(Mathf.Cos(angle), 0.0f, Mathf.Sin(angle)) * 0.4f;
+        }
+
+        var fixtureHitbox = new Hitbox3D { CollisionMask = 64 };
+        host.AddChild(fixtureHitbox);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+
+        var damage = new DamageInfo(1.0f, Faction.Player, Vector3.Right, 0.0f, "synthetic_probe");
+        for (var pass = 0; pass < 30; pass++)
+        {
+            // A fresh activation each pass clears deduplication, so every pass
+            // pays the full accept path rather than short-circuiting.
+            fixtureHitbox.ActivateSweep(damage);
+            var startedUsec = Time.GetTicksUsec();
+            fixtureHitbox.SweepSegment(
+                origin - new Vector3(0.6f, 0.0f, 0.0f),
+                origin + new Vector3(0.6f, 0.0f, 0.0f),
+                origin - new Vector3(0.5f, 0.0f, 0.0f),
+                origin + new Vector3(0.7f, 0.0f, 0.0f),
+                radius: 0.6f);
+            _syntheticFixtureMaxMilliseconds = Math.Max(
+                _syntheticFixtureMaxMilliseconds,
+                (Time.GetTicksUsec() - startedUsec) / 1000.0);
+            await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+        }
+
+        _syntheticFixtureQueries = fixtureHitbox.SweepQueryCount;
+        _syntheticFixtureColliders = fixtureHitbox.ReturnedColliderCount;
+        _syntheticFixtureRan = true;
+
+        host.QueueFree();
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        _previousFrameUsec = Time.GetTicksUsec();
     }
 
     private void SampleFrame(RunPhase phase, double elapsedSeconds)
@@ -260,6 +476,8 @@ public partial class T8PerformanceSmoke : Node
                 $"Performance screenshot was not written: {screenshotPath}.");
         }
 
+        ValidateCombatWorkOccurred();
+
         var cpuP95 = Percentile(_combatCpuMilliseconds, 0.95);
         var hasNativeGpuTiming = _combatGpuMilliseconds.Count >= 120;
         var gpuP95 = Percentile(
@@ -290,7 +508,97 @@ public partial class T8PerformanceSmoke : Node
             $"transition_frames={_transitionWallMilliseconds.Count} " +
             $"draw_calls_p95={Format(drawCallsP95)} primitives_p95={Format(primitivesP95)} " +
             $"mutations={_coveredMutations.Count} screenshots={_phaseScreenshots.Count} " +
+            $"hit_stop_disabled=1 attacks={_player.MeleeAttackStartCount} " +
+            $"stage_base={_player.GetMeleeStageCount(MeleeAttackKind.Base)} " +
+            $"stage_piercing={_player.GetMeleeStageCount(MeleeAttackKind.Piercing)} " +
+            $"stage_whirling_first={_player.GetMeleeStageCount(MeleeAttackKind.WhirlingFirst)} " +
+            $"stage_whirling_second={_player.GetMeleeStageCount(MeleeAttackKind.WhirlingSecond)} " +
+            $"sweep_samples={_player.BladeSweepSampleCount} " +
+            $"shape_queries={_playerHitbox.SweepQueryCount} " +
+            $"returned_colliders={_playerHitbox.ReturnedColliderCount} " +
+            $"accepted_hits={_playerHitbox.AcceptedHitCount} " +
+            $"feedback_batches={_presentation.FeedbackBatchCount} " +
+            $"controlled_targets={_controlledTargets.Count} " +
+            $"synthetic_hurtboxes={SyntheticHurtboxCount} " +
+            $"synthetic_queries={_syntheticFixtureQueries} " +
+            $"synthetic_colliders={_syntheticFixtureColliders} " +
+            $"synthetic_max_ms={Format(_syntheticFixtureMaxMilliseconds)} " +
             $"screenshot_dir={_screenshotDirectory}");
+    }
+
+    /// <summary>
+    /// Fails the run when the route measured frame time without actually
+    /// performing attacks, sweeps, or collision queries. Without this, an
+    /// idle or paused route reports a flattering p95 it never earned.
+    /// </summary>
+    private void ValidateCombatWorkOccurred()
+    {
+        Require(_player.MeleeAttackStartCount > 0,
+            "The performance route measured frame time without starting a single melee attack.");
+        foreach (var kind in new[]
+                 {
+                     MeleeAttackKind.Base,
+                     MeleeAttackKind.Piercing,
+                     MeleeAttackKind.WhirlingFirst,
+                     MeleeAttackKind.WhirlingSecond,
+                 })
+        {
+            Require(_player.GetMeleeStageCount(kind) > 0,
+                $"The performance route never ran the {kind} attack stage " +
+                $"(attacks_requested={_attacksRequested}).");
+        }
+
+        Require(_player.BladeSweepSampleCount > 0,
+            "No blade sweep samples were taken; the route never opened a damage window.");
+        Require(_playerHitbox.SweepQueryCount > 0,
+            "No collision shape queries were issued during the measured route.");
+        Require(_playerHitbox.ReturnedColliderCount > 0,
+            "Collision queries ran but never returned a collider; the route swept empty space.");
+        Require(_playerHitbox.AcceptedHitCount > 0,
+            "Collision queries returned colliders but no hit was ever accepted.");
+        Require(_presentation.FeedbackBatchCount > 0,
+            "Accepted hits produced no feedback batch; the presentation path never ran.");
+
+        // Budget: the resolver must issue exactly the fixed base/middle/tip
+        // query trio per sample. Any drift means per-frame query cost grew.
+        var expectedQueries = _player.BladeSweepSampleCount * QueriesPerSweepSample;
+        Require(_playerHitbox.SweepQueryCount == expectedQueries,
+            $"Sweep query count {_playerHitbox.SweepQueryCount} did not match the budgeted " +
+            $"{QueriesPerSweepSample} queries per sample (expected {expectedQueries} for " +
+            $"{_player.BladeSweepSampleCount} samples).");
+
+        for (var index = 0; index < _controlledTargets.Count; index++)
+        {
+            var (target, health) = _controlledTargets[index];
+            var valid = GodotObject.IsInstanceValid(target);
+            // Compare against MaxHealth rather than a snapshot: HealthComponent
+            // populates CurrentHealth in _Ready, which has not run yet when the
+            // targets are constructed before the first frame.
+            Require(valid && health.CurrentHealth < health.MaxHealth,
+                $"Controlled target {index} was never damaged; the route's attacks did not connect " +
+                $"(valid={valid}, max_health={Format(valid ? health.MaxHealth : -1.0f)}, " +
+                $"current_health={Format(valid ? health.CurrentHealth : -1.0f)}, " +
+                $"offset={(index == 0 ? _recordedMidBladeOffset : _recordedTipOffset)}, " +
+                $"attacks={_player.MeleeAttackStartCount}, " +
+                $"accepted_hits={_playerHitbox.AcceptedHitCount}, " +
+                $"observed_reach={Format(_recordedBestReach)} m).");
+        }
+
+        Require(_syntheticFixtureRan, "The bounded synthetic query fixture did not run.");
+        Require(_syntheticFixtureQueries > 0,
+            "The synthetic query fixture issued no queries.");
+        Require(_syntheticFixtureColliders > 0,
+            "The synthetic query fixture returned no colliders.");
+        Require(
+            _syntheticFixtureColliders <= _syntheticFixtureQueries * Hitbox3D.MaximumQueryResults,
+            $"The synthetic fixture returned {_syntheticFixtureColliders} colliders, exceeding the " +
+            $"{Hitbox3D.MaximumQueryResults}-result cap across {_syntheticFixtureQueries} queries.");
+        Require(_syntheticFixtureMaxMilliseconds < CpuBudgetMilliseconds,
+            $"The bounded {SyntheticHurtboxCount}-hurtbox query fixture cost " +
+            $"{Format(_syntheticFixtureMaxMilliseconds)} ms, over the {Format(CpuBudgetMilliseconds)} ms budget.");
+
+        Require(Mathf.IsZeroApprox(_presentation.HitStopSeconds),
+            "Hit-stop was not disabled during the measurement phase.");
     }
 
     private static double ParseDuration(string[] args)

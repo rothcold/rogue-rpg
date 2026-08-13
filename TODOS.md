@@ -2,6 +2,24 @@
 
 Deferred work captured during reviews. Not blocking current work unless noted.
 
+## Performance gate budgets are too tight to be reliable
+
+**Priority:** P2
+
+**What:** `T8PerformanceSmoke` fails intermittently on two budgets that sit close to their limits: combat GPU p95 (12 ms budget, typical readings 10.8-11.0 ms, spiking past 12 ms under machine load) and arena transition max frame (33.3 ms budget, typical 27-33 ms). Consider changing GPU to a p95-of-medians and transition to a p95 rather than a single-frame max.
+
+**Why:** Observed during the attack-action branch (2026-08-08). Across seven 60-second runs of the same exported binary with provably identical workload (draw_calls_p95=163, primitives_p95=15602, sweep_samples=1151, accepted_hits=100 on every run), GPU p95 ranged 10.8-13.1 ms and the gate flipped between pass and fail. The measurement is not distinguishing real regressions from ambient machine load.
+
+**Pros:** Removes false failures from the release gate, which currently require re-running to get a clean read. A gate that cries wolf gets ignored.
+
+**Cons:** Loosening a budget can hide a real regression. The fix should make the statistic more robust, not simply raise the numbers.
+
+**Context:** The GPU metric falls back to `force_draw_sync_upper_bound` because the `gl_compatibility` renderer exposes no native GPU timing. That fallback measures ForceDraw+ForceSync wall time, which includes CPU sync cost and is sensitive to whatever else is running. Both budgets predate this branch (introduced in commit 1ef1bee).
+
+**Depends on:** Nothing.
+
+---
+
 ## Colorblind-safety validation for enemy identity colors
 
 **What:** Add a deuteranopia/protanopia simulation pass to the readability validation protocol (G0 or G4), confirming silhouette+structure differentiation holds even when color information is degraded.

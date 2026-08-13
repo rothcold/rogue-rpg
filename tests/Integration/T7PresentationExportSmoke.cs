@@ -58,13 +58,13 @@ public partial class T7PresentationExportSmoke : Node
         Require(player.BeginAttackForDirection(Vector3.Right), "Base slash could not begin.");
         await WaitFor(() => GetNode<Node3D>("../Player/AttackVisual").Visible, 20, "Base slash had no visual.");
         Require(GetNode<Node3D>("../Player/AttackVisual/Slash").Visible, "Base slash used the wrong visual language.");
-        await WaitFor(() => player.State == PlayerController.PlayerState.Move, 40, "Base slash did not recover.");
+        await WaitFor(() => player.State == PlayerController.PlayerState.Move, 90, "Base slash did not recover.");
 
         player.SetMutation(MutationId.Piercing);
         Require(player.BeginAttackForDirection(Vector3.Right), "Piercing attack could not begin.");
         await WaitFor(() => GetNode<Node3D>("../Player/AttackVisual").Visible, 20, "Piercing had no visual.");
         Require(GetNode<Node3D>("../Player/AttackVisual/Pierce").Visible, "Piercing did not use its narrow cyan visual.");
-        await WaitFor(() => player.State == PlayerController.PlayerState.Move, 40, "Piercing did not recover.");
+        await WaitFor(() => player.State == PlayerController.PlayerState.Move, 90, "Piercing did not recover.");
 
         player.SetMutation(MutationId.Aftershock);
         player.RollSpeed = 0.0f;
