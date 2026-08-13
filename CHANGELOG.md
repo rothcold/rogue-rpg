@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.2.0.0] - 2026-08-13
+
+### Changed
+
+- Swing a real slash. The basic attack now sweeps the blade 134 degrees across the front instead of jabbing it forward, and only the weapon travels: the body stays planted.
+- Hit what you can see. Damage for the basic slash, Piercing Thrust, and both Whirling Blade passes now resolves against the blade as it moves through its arc, replacing the fixed cone that sat in front of the player regardless of the animation.
+- Feel each connection. Landing a hit briefly freezes the action and kicks the camera away from the point of impact, with multiple targets struck in the same instant producing one combined response rather than stacking.
+- Attack timing now comes from the animation itself, so the damage window opens and closes with the visible swing. Interrupting with a roll, taking damage, dying, or switching mutations cancels any pending follow-up strike.
+
+### Fixed
+
+- Whirling Blade's second pass no longer misses targets that the visible blade passes through.
+- Attacks interrupted mid-swing can no longer land damage after the fact.
+
 ## [0.1.0.0] - 2026-07-31
 
 ### Added
