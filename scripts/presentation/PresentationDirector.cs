@@ -123,6 +123,11 @@ public partial class PresentationDirector : Node
 
     public override void _ExitTree()
     {
+        if (GetNodeOrNull<Hitbox3D>("../Player/AttackHitbox") is { } attackHitbox)
+        {
+            attackHitbox.HitConfirmed -= OnPlayerHitConfirmed;
+        }
+        _pendingHitAnchors.Clear();
         foreach (var player in _audioPlayers)
         {
             player.Stop();

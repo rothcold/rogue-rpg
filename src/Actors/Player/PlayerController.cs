@@ -75,7 +75,8 @@ public partial class PlayerController : CharacterBody3D
     private Vector3 _secondarySweepPreviousBase;
     private Vector3 _secondarySweepPreviousTip;
 
-    private readonly int[] _meleeStageCounts = new int[4];
+    private readonly int[] _meleeStageCounts =
+        new int[Enum.GetValues<MeleeAttackKind>().Length];
 
     public PlayerState State { get; private set; } = PlayerState.Move;
     public Vector3 LastAimDirection => _lastAimDirection;
